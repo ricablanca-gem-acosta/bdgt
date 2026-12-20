@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BDGT tests</title></head>
+  <body><h1>BDGT tests</h1><p id="result">Running…</p><p>Failures are listed in the browser console. The tests use made-up data and never touch your saved budget.</p>
+    <script type="module">
+      const { result } = await import('./run.js');
+      document.getElementById('result').textContent = `${result.passed} passed, ${result.failed} failed`;
+    </script>
+  </body>
+</html>

@@ -1,0 +1,244 @@
+// The shape of BDGT's data, plus the read-only lookups every calculation starts from.
+// Totals, balances and "paid" states are never stored: they are derived from transactions.
+
+import { addDays, addMonths, diffDays, monthEnd, monthOf, monthStart } from './dates.js';
+import { scheduleDates } from './schedule.js';
+import { estimateDeductions } from './payroll.js';
+
+export const APP = 'BDGT';
+export const DATA_VERSION = 1;
+export const FAR_PAST = '1900-01-01';
+export const UNPLANNED = '*'; // plan key for spending in categories that have no plan of their own
+
+export const ACCOUNT_TYPES = [['cash', 'Cash'], ['bank', 'Bank account'], ['ewallet', 'E-wallet'], ['card', 'Credit card'], ['savings', 'Savings'], ['custom', 'Custom']];
+export const INCOME_TYPES = [['salary', 'Salary'], ['bonus', 'Bonus'], ['freelance', 'Freelance work'], ['business', 'Business income'], ['allowance', 'Allowance'], ['custom', 'Custom']];
+export const GOAL_STATUSES = [['active', 'Active'], ['paused', 'Paused'], ['completed', 'Completed']];
+export const PRIORITIES = [[1, 'High'], [2, 'Medium'], [3, 'Low']];
+
+export const labelOf = (pairs, key) => pairs.find(([k]) => k === key)?.[1] ?? String(key);
+export const clone = (value) => JSON.parse(JSON.stringify(value));
+export const byId = (list, id) => list.find((item) => item.id === id) ?? null;
+
+export function uid(prefix) {
+  let random = '';
+  if (globalThis.crypto?.getRandomValues) {
+    random = Array.from(globalThis.crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join('');
+  } else {
+    random = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  }
+  return `${prefix}_${Date.now().toString(36)}${random.slice(0, 12)}`;
+}
+
+const STARTER_CATEGORIES = ['Food', 'Groceries', 'Transport', 'Shopping', 'Utilities', 'Health', 'Leisure', 'Other'];
+
+export function emptyState() {
+  return {
+    version: DATA_VERSION,
+    prefs: { currency: 'PHP', reminderDays: 3, lastBackup: null },
+    categories: STARTER_CATEGORIES.map((name) => ({ id: `cat_${name.toLowerCase()}`, name, archived: false })),
+    accounts: [],
+    transactions: [],
+    incomeSources: [],
+    bills: [],
+    occurrences: {},
+    plans: { base: {}, months: {} },
+    goals: [],
+    scenarios: [],
+  };
+}
+
+// ---------------------------------------------------------------- lookups
+
+// Only states the store has finished writing are cached. A draft is rebuilt on every call,
+// so a half-applied change can never be read through a stale index.
+const sealed = new WeakSet();
+const cache = new WeakMap();
+export function seal(state) {
+  sealed.add(state);
+  return state;
+}
+
+export function indexOf(state) {
+  if (cache.has(state)) return cache.get(state);
+  const index = { txByOccurrence: new Map(), txByMonth: new Map(), recordsByOwner: new Map(), txById: new Map() };
+  for (const tx of state.transactions) {
+    index.txById.set(tx.id, tx);
+    if (tx.occurrenceId) index.txByOccurrence.set(tx.occurrenceId, tx);
+    const month = monthOf(tx.date);
+    if (!index.txByMonth.has(month)) index.txByMonth.set(month, []);
+    index.txByMonth.get(month).push(tx);
+  }
+  for (const record of Object.values(state.occurrences)) {
+    if (!index.recordsByOwner.has(record.ownerId)) index.recordsByOwner.set(record.ownerId, []);
+    index.recordsByOwner.get(record.ownerId).push(record);
+  }
+  if (sealed.has(state)) cache.set(state, index);
+  return index;
+}
+
+export const inMonth = (state, month) => indexOf(state).txByMonth.get(month) ?? [];
+export const categoryName = (state, id) => byId(state.categories, id)?.name ?? 'Unknown category';
+export const accountName = (state, id) => (id ? byId(state.accounts, id)?.name ?? 'Unknown account' : 'Unspecified');
+export const activeCategories = (state) => state.categories.filter((c) => !c.archived);
+export const activeAccounts = (state) => state.accounts.filter((a) => !a.archived);
+
+// ------------------------------------------------------------ occurrences
+
+/** An occurrence is identified by its owner and original due date, so it can only exist once. */
+export const occurrenceId = (ownerId, original) => `${ownerId}@${original}`;
+export const originalDateOf = (id) => id.slice(id.lastIndexOf('@') + 1);
+export const ownerIdOf = (id) => id.slice(0, id.lastIndexOf('@'));
+
+export const findOwner = (state, id) => byId(state.bills, id) ?? byId(state.incomeSources, id);
+
+const isPausedOn = (owner, date) => owner.pauses.some((p) => date >= p.from && (p.to === null || date < p.to));
+
+function segmentFor(owner, date) {
+  return owner.segments.filter((s) => s.from <= date).at(-1) ?? null;
+}
+
+/** Original dates an owner's schedule produces in a window, honouring earlier versions of it. */
+export function originalDates(owner, from, to) {
+  const dates = [];
+  owner.segments.forEach((segment, i) => {
+    const next = owner.segments[i + 1];
+    const low = from > segment.from ? from : segment.from;
+    const high = next && addDays(next.from, -1) < to ? addDays(next.from, -1) : to;
+    if (low <= high) dates.push(...scheduleDates(segment.schedule, low, high));
+  });
+  return dates;
+}
+
+function buildOccurrence(state, owner, original) {
+  const id = occurrenceId(owner.id, original);
+  const record = state.occurrences[id];
+  const tx = indexOf(state).txByOccurrence.get(id) ?? null;
+  const segment = segmentFor(owner, original);
+  if (!segment) return null;
+  const status = tx ? 'done' : record?.skipped ? 'skipped' : 'pending';
+  if (status === 'pending' && isPausedOn(owner, original)) return null;
+  return {
+    id,
+    owner,
+    original,
+    segment,
+    status,
+    tx,
+    date: record?.date ?? original,
+    amount: record?.amount ?? segment.amount,
+    changed: record?.date != null || record?.amount != null,
+  };
+}
+
+/** Occurrences whose due date (after any one-off move) falls inside [from, to]. */
+export function occurrencesOf(state, owner, from, to) {
+  const originals = new Set(originalDates(owner, from, to));
+  for (const record of indexOf(state).recordsByOwner.get(owner.id) ?? []) {
+    if (record.date != null && record.date >= from && record.date <= to) {
+      if (originalDates(owner, record.original, record.original).length) originals.add(record.original);
+    }
+  }
+  return [...originals]
+    .map((original) => buildOccurrence(state, owner, original))
+    .filter((o) => o && o.date >= from && o.date <= to)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+export function findOccurrence(state, id) {
+  const owner = findOwner(state, ownerIdOf(id));
+  if (!owner) return null;
+  const original = originalDateOf(id);
+  if (!originalDates(owner, original, original).length) return null;
+  return buildOccurrence(state, owner, original);
+}
+
+export const firstDate = (owner) => owner.segments[0].schedule.start;
+
+/** The last original date already paid, received or skipped. History up to here is locked. */
+export function lastResolvedDate(state, ownerId) {
+  let last = null;
+  const consider = (id) => {
+    if (ownerIdOf(id) === ownerId && (last === null || originalDateOf(id) > last)) last = originalDateOf(id);
+  };
+  for (const tx of state.transactions) if (tx.occurrenceId) consider(tx.occurrenceId);
+  for (const record of Object.values(state.occurrences)) if (record.skipped) consider(occurrenceId(record.ownerId, record.original));
+  return last;
+}
+
+/** Unresolved occurrences from the beginning, up to `limit` of them, ending no later than `to`. */
+export function unresolved(state, owner, to, limit = Infinity) {
+  const list = [];
+  let from = FAR_PAST;
+  // Walk forward in two-year steps so a daily schedule with no end stays cheap.
+  let end = firstDate(owner) > from ? addDays(firstDate(owner), 730) : to;
+  while (from <= to && list.length < limit) {
+    const stop = end < to ? end : to;
+    list.push(...occurrencesOf(state, owner, from, stop).filter((o) => o.status === 'pending'));
+    from = addDays(stop, 1);
+    end = addDays(stop, 730);
+  }
+  return list.slice(0, limit);
+}
+
+export function nextOccurrences(state, owner, today, limit = 1) {
+  const horizon = monthEnd(addMonths(monthOf(today), 36));
+  const start = firstDate(owner) > horizon ? firstDate(owner) : horizon;
+  return unresolved(state, owner, start, limit);
+}
+
+// ---------------------------------------------------------- bill statuses
+
+export const STATUS_LABELS = { overdue: 'Overdue', today: 'Due today', soon: 'Due soon', upcoming: 'Upcoming', paid: 'Paid', skipped: 'Skipped' };
+
+export function billStatus(occurrence, today) {
+  if (occurrence.status === 'done') return 'paid';
+  if (occurrence.status === 'skipped') return 'skipped';
+  const gap = diffDays(today, occurrence.date);
+  if (gap < 0) return 'overdue';
+  if (gap === 0) return 'today';
+  return gap <= occurrence.owner.reminderDays ? 'soon' : 'upcoming';
+}
+
+/** Everything that still needs attention, oldest first, whichever month it came from. */
+export function billAlerts(state, today) {
+  return state.bills
+    .flatMap((bill) => unresolved(state, bill, addDays(today, bill.reminderDays)))
+    .map((o) => ({ ...o, alert: billStatus(o, today) }))
+    .filter((o) => o.alert !== 'upcoming')
+    .sort((a, b) => (a.date === b.date ? a.owner.name.localeCompare(b.owner.name) : a.date < b.date ? -1 : 1));
+}
+
+export const isCardBill = (bill) => bill.kind === 'card';
+
+// ----------------------------------------------------------------- income
+
+export function estimateIncome(occurrence, gross = occurrence.amount) {
+  return estimateDeductions({ segment: occurrence.segment, gross, date: occurrence.date, original: occurrence.original });
+}
+
+export const incomeInMonth = (state, month) =>
+  state.incomeSources.flatMap((s) => occurrencesOf(state, s, monthStart(month), monthEnd(month)));
+
+export const billsInMonth = (state, month) =>
+  state.bills.flatMap((b) => occurrencesOf(state, b, monthStart(month), monthEnd(month)));
+
+// --------------------------------------------------------------- accounts
+
+const signed = (tx, accountId) => {
+  switch (tx.kind) {
+    case 'expense': return tx.accountId === accountId ? -tx.amount : 0;
+    case 'income': return tx.accountId === accountId ? tx.net : 0;
+    case 'adjustment': return tx.accountId === accountId ? tx.delta : 0;
+    case 'transfer':
+    case 'goal':
+      return (tx.toAccountId === accountId ? tx.amount : 0) - (tx.fromAccountId === accountId ? tx.amount : 0);
+    default: return 0;
+  }
+};
+
+/** What an account holds. For a credit card this is negative while money is owed. */
+export function accountBalance(state, account) {
+  const opening = account.opening ?? 0;
+  const start = account.type === 'card' ? -opening : opening;
+  return state.transactions.reduce((total, tx) => total + signed(tx, account.id), start);
+}

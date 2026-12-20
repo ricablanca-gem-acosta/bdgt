@@ -1,47 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-PH">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="A simple page published with GitHub Pages.">
-    <title>Hello, world!</title>
-    <style>
-      :root {
-        color-scheme: light;
-        font-family: system-ui, sans-serif;
-        color: #24292f;
-        background: #f6f8fa;
-      }
-
-      body {
-        display: grid;
-        min-height: 100vh;
-        margin: 0;
-        place-items: center;
-      }
-
-      main {
-        max-width: 36rem;
-        padding: 2rem;
-        text-align: center;
-      }
-
-      h1 {
-        margin-bottom: 0.5rem;
-        font-size: clamp(2rem, 8vw, 3.5rem);
-      }
-
-      p {
-        margin-top: 0;
-        color: #57606a;
-        line-height: 1.6;
-      }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>BDGT</title>
+    <meta name="description" content="A private household budget that stays in your browser.">
+    <!-- Scripts and styles come only from this site, and the page may not contact any server. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#f3f6f4" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="css/app.css">
+    <script type="module" src="js/app.js"></script>
   </head>
   <body>
-    <main>
-      <h1>Hello, world!</h1>
-      <p>Your new website is ready to publish with GitHub Pages.</p>
-    </main>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="top">
+      <a class="brand" href="#/home">BDGT</a>
+      <nav aria-label="Main"><ul id="nav-primary" class="nav-primary"></ul></nav>
+      <nav aria-label="More"><ul id="nav-secondary" class="nav-secondary"></ul></nav>
+    </header>
+    <div class="page">
+      <div id="banner" role="alert"></div>
+      <main id="main" tabindex="-1"><noscript>BDGT needs JavaScript. Your data never leaves this device.</noscript></main>
+    </div>
+    <div id="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

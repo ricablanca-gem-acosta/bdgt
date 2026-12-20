@@ -1,0 +1,6 @@
+{
+  "name": "bdgt",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "sh tests/run.sh" }
+}
