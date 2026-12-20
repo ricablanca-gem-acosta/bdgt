@@ -1,10 +1,13 @@
 // Structural checks for BDGT data. The same rules guard imports, loading and every save,
 // so nothing can be written that a later visit would refuse to open.
 
-import { isDate, isMonth, todayKey } from './dates.js';
+import { isDate, isMonth, monthOf, todayKey } from './dates.js';
 import { isAmount, sum } from './money.js';
-import { scheduleProblem } from './schedule.js';
-import { ACCOUNT_TYPES, APP, DATA_VERSION, GOAL_STATUSES, INCOME_TYPES, UNPLANNED, findOwner, occurrenceId, originalDateOf, originalDates, ownerIdOf } from './model.js';
+import { PAYDAY, scheduleProblem } from './schedule.js';
+import {
+  ACCOUNT_TYPES, APP, DATA_VERSION, GOAL_STATUSES, INCOME_TYPES, UNPLANNED, findOwner, occurrenceId, originalDateOf, originalDates, ownerIdOf, upgradeState,
+} from './model.js';
+import { EVERY, FUNDING_RULES, SHARED } from './funding.js';
 import { CHANGE_TYPES, HORIZONS } from './simulator.js';
 import { ITEMS } from './payroll.js';
 
@@ -20,7 +23,7 @@ const MAX_ERRORS = 20;
 function scheduledOwner(state, id) {
   if (typeof id !== 'string' || !isDate(originalDateOf(id))) return null;
   const owner = findOwner(state, ownerIdOf(id));
-  return owner && originalDates(owner, originalDateOf(id), originalDateOf(id)).length ? owner : null;
+  return owner && originalDates(state, owner, originalDateOf(id), originalDateOf(id)).length ? owner : null;
 }
 
 /** Returns a list of plain-language problems. An empty list means the data is sound. */
@@ -92,7 +95,13 @@ export function validateState(state) {
     if (b.kind === 'card') check(ids.accounts.has(b.cardAccountId), `${at}: links to a credit card that does not exist.`);
     check(Number.isInteger(b.reminderDays) && b.reminderDays >= 0 && b.reminderDays <= 60, `${at}: the reminder must be 0 to 60 days.`);
     checkOwner(b, at);
-    if (Array.isArray(b.segments)) for (const s of b.segments) check(isFlag(s?.variable), `${at}: invalid amount type.`);
+    for (const s of Array.isArray(b.segments) ? b.segments : []) {
+      check(isFlag(s?.variable), `${at}: invalid amount type.`);
+      const funding = s?.funding ?? null;
+      const funded = funding === null || (b.kind === 'expense' && isObject(funding) && ids.incomeSources.has(funding.sourceId) && oneOf(FUNDING_RULES, funding.rule));
+      check(funded, `${at}: is paid from income that does not exist.`);
+      check((funding?.rule === EVERY) === (s?.schedule?.freq === PAYDAY), `${at}: its schedule does not match the income that pays it.`);
+    }
   });
 
   each('incomeSources', 'Income source', (s, at) => {
@@ -101,6 +110,7 @@ export function validateState(state) {
     checkOwner(s, at);
     for (const seg of Array.isArray(s.segments) ? s.segments : []) {
       if (!isObject(seg)) continue;
+      check(seg.schedule?.freq !== PAYDAY, `${at}: needs a schedule of its own.`);
       check(seg.basis === 'gross' || seg.basis === 'net', `${at}: must be gross or take-home.`);
       if (check(Array.isArray(seg.deductions), `${at}: invalid deductions.`)) {
         for (const d of seg.deductions) {
@@ -129,6 +139,7 @@ export function validateState(state) {
   if (errors.length) return errors;
 
   const linked = new Set();
+  const receipts = new Map(state.transactions.filter((tx) => tx.kind === 'income').map((tx) => [tx.id, { ...tx, left: tx.net }]));
   each('transactions', 'Transaction', (tx, at) => {
     check(isDate(tx.date), `${at}: invalid date.`);
     check(tx.createdAt == null || Number.isFinite(tx.createdAt), `${at}: invalid creation time.`);
@@ -145,6 +156,13 @@ export function validateState(state) {
         check(ids.categories.has(tx.categoryId), `${at}: links to a category that does not exist.`);
         check(account(tx.accountId), `${at}: links to an account that does not exist.`);
         check(isText(tx.description), `${at}: invalid description.`);
+        if (tx.receiptId != null) {
+          const receipt = receipts.get(tx.receiptId);
+          if (!check(receipt, `${at}: is paid from an income receipt that does not exist.`)) break;
+          check(isDate(tx.date) && isDate(receipt.date) && monthOf(tx.date) === monthOf(receipt.date), `${at}: is in a different month from the income that pays it.`);
+          receipt.left -= tx.amount;
+          check(receipt.left >= 0, `${at}: the income that pays this does not cover it.`);
+        }
         break;
       case 'income': {
         check(ids.incomeSources.has(tx.sourceId), `${at}: links to an income source that does not exist.`);
@@ -176,10 +194,12 @@ export function validateState(state) {
     }
   });
 
+  const paydayOk = (id, payday) => payday === null
+    || (ids.bills.has(ownerIdOf(id)) && (payday === SHARED || (typeof payday === 'string' && ids.incomeSources.has(ownerIdOf(payday)) && isDate(originalDateOf(payday)))));
   for (const [id, r] of Object.entries(state.occurrences)) {
     const ok = isObject(r) && isDate(r.original) && occurrenceId(r.ownerId, r.original) === id && (ids.bills.has(ownerIdOf(id)) || ids.incomeSources.has(ownerIdOf(id)));
     if (!check(ok, `Scheduled item "${id}" has no matching bill or income source.`)) continue;
-    check(isFlag(r.skipped) && (r.date === null || isDate(r.date)) && (r.amount === null || money(r.amount)), `Scheduled item "${id}" has invalid changes.`);
+    check(isFlag(r.skipped) && (r.date === null || isDate(r.date)) && (r.amount === null || money(r.amount)) && paydayOk(id, r.payday ?? null), `Scheduled item "${id}" has invalid changes.`);
     check(!(r.skipped && linked.has(id)), `Scheduled item "${id}" is both skipped and paid.`);
   }
 
@@ -229,12 +249,13 @@ export function readBackup(text) {
     return { errors: ['This file is not valid JSON.'] };
   }
   if (!isObject(doc) || doc.format !== BACKUP_FORMAT || !isObject(doc.data)) return { errors: ['This file is not a BDGT backup.'] };
-  if (doc.version !== DATA_VERSION) {
-    return { errors: [`This backup uses version ${String(doc.version)}. This copy of BDGT can read version ${DATA_VERSION}.`] };
+  if (!Number.isInteger(doc.version) || doc.version < 1 || doc.version > DATA_VERSION) {
+    return { errors: [`This backup uses version ${String(doc.version)}. This copy of BDGT can read versions 1 to ${DATA_VERSION}.`] };
   }
-  const errors = validateState(doc.data);
+  const state = upgradeState(doc.data);
+  const errors = validateState(state);
   if (errors.length) return { errors };
-  return { state: doc.data, summary: summarize(doc.data), exportedOn: Number.isNaN(Date.parse(doc.exportedAt)) ? null : todayKey(new Date(doc.exportedAt)) };
+  return { state, summary: summarize(state), exportedOn: Number.isNaN(Date.parse(doc.exportedAt)) ? null : todayKey(new Date(doc.exportedAt)) };
 }
 
 export function summarize(state) {
@@ -243,6 +264,7 @@ export function summarize(state) {
   return {
     rows: [
       ['Expenses', count('expense')],
+      ['Paid directly from income', state.transactions.filter((tx) => tx.receiptId).length],
       ['Income receipts', count('income')],
       ['Transfers and corrections', count('transfer') + count('adjustment')],
       ['Goal entries', count('goal')],

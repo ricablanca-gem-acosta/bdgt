@@ -107,7 +107,7 @@ describe('JSON backup', () => {
     const text = exportDocument(fullHousehold());
     ok(/not valid JSON/.test(readBackup(text.slice(0, -20)).errors[0]));
     ok(/not a BDGT backup/.test(readBackup('{"hello":1}').errors[0]));
-    ok(/version 2/.test(readBackup(text.replace('"version": 1', '"version": 2')).errors[0]));
+    ok(/version 3/.test(readBackup(text.replace('"version": 2', '"version": 3')).errors[0]));
   });
   const broken = {
     'fractional centavos': (d) => { d.transactions[0].net += 0.5; },

@@ -6,12 +6,14 @@ import { amountToInput, formatPercent, parsePercent } from '../core/money.js';
 import {
   ACCOUNT_TYPES, GOAL_STATUSES, INCOME_TYPES, PRIORITIES, UNPLANNED, activeCategories, byId, categoryName, nextOccurrences, occurrenceId, uid,
 } from '../core/model.js';
-import { FREQUENCIES, UNITS, normalizeSchedule, scheduleProblem } from '../core/schedule.js';
+import { FREQUENCIES, PAYDAY, UNITS, normalizeSchedule, scheduleProblem } from '../core/schedule.js';
 import { ITEMS, defaultPreset, estimateDeductions } from '../core/payroll.js';
 import { planFor } from '../core/budget.js';
 import { app, commit } from './context.js';
 import { FieldError, checkbox, confirmAction, dateInput, field, h, icon, moneyInput, notesInput, numberInput, openForm, radios, readMoney, select, textInput } from './dom.js';
 import { accountSelect, categorySelect, disclosure, money } from './parts.js';
+import { billFundField } from './funding.js';
+import { billsFundedBy } from '../core/funding.js';
 
 export const REMINDERS = [[0, 'On the day'], [1, '1 day before'], [2, '2 days before'], [3, '3 days before'], [5, '5 days before'], [7, '7 days before'], [10, '10 days before'], [14, '14 days before'], [21, '21 days before'], [30, '30 days before']];
 export function reminderSelect(name, value) {
@@ -103,15 +105,26 @@ function editingSchedule(apply, fallback) {
 
 // ------------------------------------------------------------------ bills
 
-export function billForm(bill = null) {
+export function billForm(bill = null, { sourceId = null } = {}) {
   const { state } = app.store;
   const cards = state.accounts.filter((a) => a.type === 'card' && (!a.archived || a.id === bill?.cardAccountId));
   const apply = applyFromField(bill, (date) => schedule.setStart(date));
   const segment = apply.segment ?? { amount: null, variable: false };
-  const schedule = scheduleFields(editingSchedule(apply, { freq: 'monthly', start: app.today }), 'due');
+  // "Every payment" follows the income's own paydays, so the calendar fields start fresh if that is switched off.
+  const usual = editingSchedule(apply, { freq: 'monthly', start: app.today });
+  const follows = usual.freq === PAYDAY;
+  const schedule = scheduleFields(follows ? { freq: 'monthly', start: usual.start } : usual, 'due');
+  const lastPayment = dateInput('lastPayment', follows ? usual.end : null);
+  const everyPart = field('Last date (optional)', lastPayment, { hint: 'Paid each time this income arrives, until you stop it.' });
+  const fund = billFundField({ funding: segment.funding ?? null, sourceId, onchange: (every) => { schedule.node.hidden = every; everyPart.hidden = !every; } });
   const category = field('Category', categorySelect(state, 'category', bill?.categoryId ?? (byId(activeCategories(state), 'cat_utilities') ?? activeCategories(state)[0]).id));
   const card = field('Credit card', select('card', cards.map((a) => [a.id, a.name]), bill?.cardAccountId ?? cards[0]?.id), { hint: 'Paying it is a transfer to the card. Purchases were counted when you recorded them.' });
-  const showKind = (kind) => { category.hidden = kind === 'card'; card.hidden = kind !== 'card'; };
+  const showKind = (kind) => {
+    category.hidden = kind === 'card';
+    card.hidden = kind !== 'card';
+    fund.node.hidden = kind === 'card';
+    if (kind === 'card') { schedule.node.hidden = false; everyPart.hidden = true; } else fund.start();
+  };
 
   openForm({
     title: bill ? 'Edit bill' : 'Add bill',
@@ -122,7 +135,8 @@ export function billForm(bill = null) {
       apply.node,
       field('Amount', moneyInput('amount', segment.amount), { class: 'amount-field' }),
       checkbox('variable', 'The amount changes each time, so treat this as an estimate', segment.variable),
-      schedule.node,
+      fund.node,
+      schedule.node, everyPart,
       h('div', { class: 'two' },
         field('Remind me', reminderSelect('reminder', bill?.reminderDays ?? state.prefs.reminderDays)),
         field('Usually paid from (optional)', accountSelect(state, 'account', bill?.accountId))),
@@ -130,16 +144,20 @@ export function billForm(bill = null) {
     ],
     onSubmit(form) {
       const variable = form.elements.variable.checked;
+      const kind = form.elements.kind?.value ?? 'expense';
+      const every = kind !== 'card' && fund.isEvery();
+      const applyFrom = apply.read();
       const input = {
         id: bill?.id,
         name: form.elements.name.value,
-        kind: form.elements.kind?.value ?? 'expense',
+        kind,
         categoryId: form.elements.category.value,
         cardAccountId: form.elements.card.value || null,
         amount: readMoney(form.elements.amount, 'Enter an amount greater than zero.', { min: variable ? 0 : 1 }),
         variable,
-        schedule: schedule.require(),
-        applyFrom: apply.read(),
+        funding: kind === 'card' ? null : fund.read(),
+        schedule: every ? { freq: PAYDAY, start: applyFrom ?? fund.firstDate(), end: lastPayment.value || null } : schedule.require(),
+        applyFrom,
         reminderDays: Number(form.elements.reminder.value),
         accountId: form.elements.account.value || null,
         notes: form.elements.notes.value,
@@ -154,6 +172,7 @@ export function billForm(bill = null) {
 
 function ownerActions(owner, what) {
   const name = owner.name ?? owner.label;
+  const paidBills = what === 'income' ? billsFundedBy(app.store.state, owner.id).filter((b) => !b.archived) : [];
   const actions = [];
   if (!owner.archived) {
     actions.push({
@@ -174,7 +193,10 @@ function ownerActions(owner, what) {
       label: 'Remove', danger: true,
       run: (close) => confirmAction({
         title: `Remove ${name}?`,
-        message: act.canDelete(app.store.state, owner.id) ? 'It has no confirmed payments, so it will be removed completely.' : 'Confirmed payments stay in your history. Expected payments stop.',
+        message: [
+          act.canRemoveSource(app.store.state, owner.id) ? 'It has no confirmed payments, so it will be removed completely.' : 'Confirmed payments stay in your history. Expected payments stop.',
+          ...(paidBills.length ? [h('p', { class: 'note warn' }, icon('alert'), `${paidBills.map((b) => b.name).join(', ')} ${paidBills.length === 1 ? 'is' : 'are'} paid from this. BDGT will flag ${paidBills.length === 1 ? 'it' : 'them'} until you choose what pays instead.`)] : []),
+        ],
         confirmLabel: 'Remove',
         onConfirm() { commit((d) => act.removeIncomeSource(d, owner.id), `${name} removed.`); close(); },
       }),

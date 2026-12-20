@@ -2,14 +2,17 @@
 // UserError with a plain message when the change is not allowed. The store discards the
 // draft on any error, so a rejected change leaves everything as it was.
 
-import { addDays, formatDate, isDate, maxDate, minDate } from './dates.js';
+import { addDays, formatDate, formatMonth, isDate, maxDate, minDate, monthOf } from './dates.js';
 import { formatMoney, isAmount, sum } from './money.js';
-import { normalizeSchedule, scheduleProblem } from './schedule.js';
+import { PAYDAY, normalizeSchedule, scheduleProblem } from './schedule.js';
 import {
-  FAR_PAST, accountBalance, byId, clone, findOccurrence, findOwner, indexOf, isCardBill, lastResolvedDate, occurrenceId,
+  FAR_PAST, accountBalance, byId, clone, findOccurrence, findOwner, followedSources, indexOf, isCardBill, lastResolvedDate, occurrenceId,
   originalDates, originalDateOf, ownerIdOf, uid,
 } from './model.js';
 import { goalSaved } from './budget.js';
+import {
+  EVERY, FUNDING_RULES, SHARED, alreadyWithheld, billsFundedBy, directItems, fundingOf, isWithheldBy, nextPayday, paidFrom, roomIn, suggestDirect,
+} from './funding.js';
 
 export class UserError extends Error {}
 const fail = (message) => { throw new UserError(message); };
@@ -35,38 +38,64 @@ const findTx = (draft, id, kind) => {
 
 // --------------------------------------------------------------- expenses
 
-function expenseFields(draft, input, today) {
+const twice = (name) => fail(`${name} is already deducted from this pay, so paying it again would count it twice. If it is a separate payment, give it a different name.`);
+
+/**
+ * Check that a receipt can pay for something, and return its ID. Null means the shared budget.
+ * The expense stays in the month of its pay, so that month's pool is always pay less its direct expenses.
+ */
+function requireReceipt(draft, receiptId, { amount, date, name }, exceptId = null) {
+  if (!receiptId) return null;
+  const receipt = findTx(draft, receiptId, 'income');
+  if (alreadyWithheld(name, receipt.deductions)) twice(name);
+  if (monthOf(date) !== monthOf(receipt.date)) fail(`This pay arrived in ${formatMonth(monthOf(receipt.date))}. Use a date in that month, choose another payment or use the shared budget.`);
+  const room = roomIn(draft, receipt, exceptId);
+  if (amount > room) fail(`This pay has ${formatMoney(room)} left, so ${formatMoney(amount - room)} is not covered. Lower the amount, choose another payment or use the shared budget.`);
+  return receipt.id;
+}
+
+function expenseFields(draft, input, today, existing = null) {
   requireItem(draft.categories, input.categoryId, 'Choose a category.');
-  return {
+  const fields = {
     amount: requireAmount(input.amount),
     date: requireDate(input.date, today),
     categoryId: input.categoryId,
     accountId: requireAccount(draft, input.accountId),
     description: String(input.description ?? '').trim(),
   };
+  const receiptId = input.receiptId === undefined ? existing?.receiptId : input.receiptId;
+  return { ...fields, receiptId: requireReceipt(draft, receiptId, { ...fields, name: fields.description }, existing?.id) };
 }
 
 export const addExpense = (draft, input, today) => addTx(draft, { kind: 'expense', occurrenceId: null, ...expenseFields(draft, input, today) });
 
 export function updateExpense(draft, id, input, today) {
-  return Object.assign(findTx(draft, id, 'expense'), expenseFields(draft, input, today));
+  const tx = findTx(draft, id, 'expense');
+  return Object.assign(tx, expenseFields(draft, input, today, tx));
 }
 
-/** Deleting a linked payment or receipt reopens its scheduled item, because "paid" is derived from the link. */
-export function deleteTransaction(draft, id) {
-  findTx(draft, id);
-  draft.transactions = draft.transactions.filter((tx) => tx.id !== id);
+/**
+ * Deleting a linked payment or receipt reopens its scheduled item, because "paid" is derived from
+ * the link. A receipt that paid for expenses needs a decision about them: 'delete' or 'shared'.
+ */
+export function deleteTransaction(draft, id, expensesPaid = null) {
+  const tx = findTx(draft, id);
+  const paid = tx.kind === 'income' ? paidFrom(draft, tx) : [];
+  if (paid.length && !['delete', SHARED].includes(expensesPaid)) fail('Choose what happens to the expenses paid from this income.');
+  if (expensesPaid === SHARED) for (const expense of paid) expense.receiptId = null;
+  const gone = new Set([id, ...(expensesPaid === 'delete' ? paid.map((expense) => expense.id) : [])]);
+  draft.transactions = draft.transactions.filter((t) => !gone.has(t.id));
 }
 
 // ------------------------------------------------------------- scheduling
 
 const recordFor = (draft, id) => {
-  draft.occurrences[id] ??= { ownerId: ownerIdOf(id), original: originalDateOf(id), skipped: false, date: null, amount: null };
+  draft.occurrences[id] ??= { ownerId: ownerIdOf(id), original: originalDateOf(id), skipped: false, date: null, amount: null, payday: null };
   return draft.occurrences[id];
 };
 const tidyRecord = (draft, id) => {
   const r = draft.occurrences[id];
-  if (r && !r.skipped && r.date === null && r.amount === null) delete draft.occurrences[id];
+  if (r && !r.skipped && r.date === null && r.amount === null && r.payday == null) delete draft.occurrences[id];
 };
 
 function pendingOccurrence(draft, id) {
@@ -81,13 +110,32 @@ export function skipOccurrence(draft, id, skipped = true) {
   tidyRecord(draft, id);
 }
 
+/** Settling an item clears a skip. Any other one-off change stays, in case the payment is deleted. */
+function clearSkip(draft, id) {
+  if (!draft.occurrences[id]) return;
+  draft.occurrences[id].skipped = false;
+  tidyRecord(draft, id);
+}
+
+/** Pay one occurrence from a different payday, or from the shared budget. Null goes back to the usual one. */
+export function fundOccurrence(draft, id, payday) {
+  const o = pendingOccurrence(draft, id);
+  if (isCardBill(o.owner)) fail('A card payment is a transfer, so it has no funding choice.');
+  if (payday !== null && payday !== SHARED && !(byId(draft.incomeSources, ownerIdOf(payday)) && findOccurrence(draft, payday))) fail('That income payment is no longer expected.');
+  if (payday !== null && payday !== SHARED && isWithheldBy(byId(draft.incomeSources, ownerIdOf(payday)), o.owner.name)) twice(o.owner.name);
+  recordFor(draft, id).payday = null;
+  const usual = fundingOf(draft, o);
+  draft.occurrences[id].payday = payday === (usual ? usual.payday?.id : SHARED) ? null : payday;
+  tidyRecord(draft, id);
+}
+
 /** Move or re-price a single occurrence. The rest of the schedule is untouched. */
 export function changeOccurrence(draft, id, { date, amount }) {
   const o = pendingOccurrence(draft, id);
   if (!isDate(date)) fail('Enter a valid date.');
   if (!isAmount(amount)) fail('Enter a valid amount.');
   const record = recordFor(draft, id);
-  record.date = date === o.original ? null : date;
+  record.date = date === o.usual ? null : date;
   record.amount = amount === o.segment.amount ? null : amount;
   tidyRecord(draft, id);
 }
@@ -123,14 +171,16 @@ function applySegment(draft, owner, input, applyFrom) {
   const from = applyFrom ? minDate(applyFrom, start) : start;
   if (locked && from <= locked) fail(`The item dated ${formatDate(locked)} is already settled. Choose a date after it.`);
   if (applyFrom) {
-    const previous = originalDates(owner, FAR_PAST, addDays(applyFrom, -1)).at(-1);
+    const previous = originalDates(draft, owner, FAR_PAST, addDays(applyFrom, -1)).at(-1);
     if (previous && start <= previous) fail(`Choose a date after the previous item on ${formatDate(previous)}.`);
   }
   const earlier = owner.segments.filter((s) => s.from < from);
-  const producedAny = earlier.length > 0 && originalDates({ segments: earlier }, FAR_PAST, addDays(from, -1)).length > 0;
+  const producedAny = earlier.length > 0 && originalDates(draft, { segments: earlier }, FAR_PAST, addDays(from, -1)).length > 0;
   owner.segments = [...(producedAny ? earlier : []), { from, ...data }];
   for (const [id, record] of Object.entries(draft.occurrences)) {
-    if (record.ownerId === owner.id && record.original >= from) delete draft.occurrences[id];
+    // Bills that follow this income's paydays move with it, so their one-off changes go too.
+    const follows = record.ownerId !== owner.id && followedSources(findOwner(draft, record.ownerId)).includes(owner.id) && !findOccurrence(draft, id);
+    if (record.original >= from && (record.ownerId === owner.id || follows)) delete draft.occurrences[id];
   }
 }
 
@@ -161,8 +211,17 @@ function dropOwner(draft, list, ownerId) {
 
 // ------------------------------------------------------------------ bills
 
+function fundingFields(draft, { funding, kind }, name) {
+  if (!funding || kind === 'card') return null;
+  const source = requireItem(draft.incomeSources, funding.sourceId, 'Choose the income that pays this.');
+  if (!FUNDING_RULES.some(([rule]) => rule === funding.rule)) fail('Choose which payment to use.');
+  if (isWithheldBy(source, name)) twice(name);
+  return { sourceId: source.id, rule: funding.rule };
+}
+
 export function saveBill(draft, input) {
   const name = requireName(input.name, 'Give the bill a name.');
+  const funding = fundingFields(draft, input, name);
   if (input.kind === 'card') {
     const card = byId(draft.accounts, input.cardAccountId);
     if (card?.type !== 'card') fail('Choose the credit card this pays.');
@@ -188,8 +247,34 @@ export function saveBill(draft, input) {
     reminderDays: input.reminderDays,
     notes: String(input.notes ?? '').trim(),
   });
-  applySegment(draft, bill, { amount: input.amount, variable: Boolean(input.variable), schedule: input.schedule }, input.applyFrom);
+  // "Every payment" has no calendar of its own, only a first and last date.
+  const every = funding?.rule === EVERY;
+  if (!every && input.schedule.freq === PAYDAY) fail('Choose how often this repeats.');
+  const schedule = every ? { freq: PAYDAY, start: input.schedule.start, end: input.schedule.end } : input.schedule;
+  applySegment(draft, bill, { amount: input.amount, variable: Boolean(input.variable), schedule, funding }, input.applyFrom);
   return bill;
+}
+
+/** An expense that waits for income: once, from one payment, or with every payment from that one on. */
+export function addDirectBill(draft, input, { payday, every }) {
+  const p = findOccurrence(draft, payday) ?? fail('That payment is no longer expected.');
+  const bill = saveBill(draft, {
+    name: String(input.description ?? '').trim() || byId(draft.categories, input.categoryId)?.name,
+    kind: 'expense', categoryId: input.categoryId, accountId: input.accountId, reminderDays: draft.prefs.reminderDays, notes: '',
+    amount: input.amount, variable: false,
+    schedule: { freq: every ? PAYDAY : 'once', start: every ? p.original : p.date, end: null },
+    funding: { sourceId: p.owner.id, rule: every ? EVERY : 'before' },
+  });
+  // A payment that was moved may not be the latest one by its original date, so name it.
+  if (!every) fundOccurrence(draft, occurrenceId(bill.id, p.date), p.id);
+  return bill;
+}
+
+/** Change only what pays a bill, from its next open occurrence on. */
+export function fundBill(draft, id, funding, applyFrom) {
+  const bill = requireItem(draft.bills, id, 'That bill no longer exists.');
+  const segment = bill.segments.filter((s) => s.from <= applyFrom).at(-1) ?? bill.segments[0];
+  return saveBill(draft, { ...bill, amount: segment.amount, variable: segment.variable, schedule: { ...segment.schedule, start: applyFrom }, funding, applyFrom });
 }
 
 export function deleteBill(draft, id) {
@@ -207,15 +292,25 @@ export function payBill(draft, id, input, today) {
   const o = findOccurrence(draft, id) ?? fail('That bill is no longer due.');
   const base = { amount: requireAmount(input.amount), date: requireDate(input.date, today), occurrenceId: id };
   const accountId = requireAccount(draft, input.accountId);
-  if (draft.occurrences[id]) {
-    draft.occurrences[id].skipped = false;
-    tidyRecord(draft, id);
-  }
+  const receiptId = isCardBill(o.owner) ? null : settleFunding(draft, o, input.receiptId, base);
+  clearSkip(draft, id);
   if (isCardBill(o.owner)) {
     if (accountId === o.owner.cardAccountId) fail('Pay the card from a different account.');
     return addTx(draft, { kind: 'transfer', ...base, fromAccountId: accountId, toAccountId: o.owner.cardAccountId, description: o.owner.name });
   }
-  return addTx(draft, { kind: 'expense', ...base, categoryId: o.owner.categoryId, accountId, description: o.owner.name });
+  return addTx(draft, { kind: 'expense', ...base, receiptId, categoryId: o.owner.categoryId, accountId, description: o.owner.name });
+}
+
+/**
+ * Decide what pays a bill that is being settled. A bill linked to income never falls back to the
+ * shared budget on its own: leaving `receiptId` out is an error, and null is an explicit switch.
+ */
+function settleFunding(draft, o, receiptId, { amount, date }, exceptId = null) {
+  if (receiptId) return requireReceipt(draft, receiptId, { amount, date, name: o.owner.name }, exceptId);
+  if (!fundingOf(draft, o)) return null;
+  if (receiptId === undefined) fail('This bill is paid from income. Choose a payment that has arrived, or the shared budget.');
+  recordFor(draft, o.id).payday = SHARED;
+  return null;
 }
 
 /** Entries that could settle this occurrence: unlinked expenses, or transfers to the same card. */
@@ -224,14 +319,12 @@ export const linkCandidates = (state, occurrence) =>
     .filter((tx) => !tx.occurrenceId && (isCardBill(occurrence.owner) ? tx.kind === 'transfer' && tx.toAccountId === occurrence.owner.cardAccountId : tx.kind === 'expense'))
     .sort((a, b) => (a.date < b.date ? 1 : -1));
 
-export function linkPayment(draft, id, txId) {
+export function linkPayment(draft, id, txId, receiptId) {
   const o = findOccurrence(draft, id) ?? fail('That bill is no longer due.');
   if (o.status === 'done') fail('That bill is already paid.');
   const tx = linkCandidates(draft, o).find((t) => t.id === txId) ?? fail('Choose an entry that is not linked to another bill.');
-  if (draft.occurrences[id]) {
-    draft.occurrences[id].skipped = false;
-    tidyRecord(draft, id);
-  }
+  if (tx.kind === 'expense') tx.receiptId = settleFunding(draft, o, receiptId === undefined ? tx.receiptId ?? undefined : receiptId, tx, tx.id);
+  clearSkip(draft, id);
   tx.occurrenceId = id;
   return tx;
 }
@@ -261,8 +354,11 @@ export function saveIncomeSource(draft, input) {
     notes: String(input.notes ?? '').trim(),
   });
   const { basis, amount, schedule, deductions, preset } = clone(input.segment);
+  if (schedule.freq === PAYDAY) fail('Choose how often this repeats.');
   const net = basis === 'net';
   applySegment(draft, source, { basis, amount, schedule, deductions: net ? [] : deductions, preset: net ? null : preset }, input.applyFrom);
+  const clash = billsFundedBy(draft, source.id).find((bill) => !bill.archived && isWithheldBy(source, bill.name));
+  if (clash) fail(`${clash.name} is already paid directly from this income. Remove one of them, or rename it if they are separate, so it is not counted twice.`);
   return source;
 }
 
@@ -285,27 +381,77 @@ function receiptFields(draft, input, today) {
   };
 }
 
-/** Confirm an expected payment. Like bills, an occurrence can only ever have one receipt. */
+/**
+ * Confirm an expected payment. Like bills, an occurrence can only ever have one receipt.
+ * `input.direct` says what to do with each bill this payday pays: [{ id, choice, amount }].
+ * Left out, each one is paid if it fits and left open if it does not.
+ */
 export function confirmIncome(draft, id, input, today) {
   const existing = indexOf(draft).txByOccurrence.get(id);
   if (existing) return existing;
   const o = findOccurrence(draft, id) ?? fail('That payment is no longer expected.');
   const fields = receiptFields(draft, input, today);
-  if (draft.occurrences[id]) {
-    draft.occurrences[id].skipped = false;
-    tidyRecord(draft, id);
+  clearSkip(draft, id);
+  const direct = input.direct ?? suggestDirect(directItems(draft, o), fields.net, fields.deductions).map((item) => ({ id: item.o.id, choice: item.choice, amount: item.amount }));
+  const receipt = addTx(draft, { kind: 'income', sourceId: o.owner.id, label: o.owner.label, occurrenceId: id, ...fields });
+  for (const item of direct) settleDirect(draft, receipt, item, o, today);
+  return receipt;
+}
+
+function settleDirect(draft, receipt, { id, choice, amount }, payday, today) {
+  const bill = findOccurrence(draft, id);
+  if (!bill) fail('One of these bills has changed. Close this and confirm the payment again.');
+  const { tx, owner } = bill;
+  switch (choice) {
+    case 'pay':
+      if (tx) {
+        // Already recorded, so this only says where the money came from.
+        if (!tx.receiptId) tx.receiptId = requireReceipt(draft, receipt.id, { ...tx, name: owner.name }, tx.id);
+      } else {
+        payBill(draft, id, { amount, date: receipt.date, accountId: owner.accountId ?? receipt.accountId, receiptId: receipt.id }, today);
+      }
+      break;
+    case 'next': {
+      const next = nextPayday(draft, payday, today) ?? fail('No later payment is expected from this income.');
+      if (!tx) fundOccurrence(draft, id, next.id);
+      break;
+    }
+    case 'withheld':
+      if (!tx) skipOccurrence(draft, id);
+      break;
+    case SHARED:
+      if (!tx) fundOccurrence(draft, id, SHARED);
+      break;
+    case 'later': break; // stays open, still linked to this payment
+    default: fail('Choose what to do with each expense.');
   }
-  return addTx(draft, { kind: 'income', sourceId: o.owner.id, label: o.owner.label, occurrenceId: id, ...fields });
 }
 
 export function updateReceipt(draft, txId, input, today) {
-  return Object.assign(findTx(draft, txId, 'income'), receiptFields(draft, input, today));
+  const receipt = findTx(draft, txId, 'income');
+  const fields = receiptFields(draft, input, today);
+  const paid = paidFrom(draft, receipt);
+  const total = sum(paid, (tx) => tx.amount);
+  if (fields.net < total) fail(`${formatMoney(total)} of expenses are paid directly from this, more than its ${formatMoney(fields.net)} take-home pay. Change those first.`);
+  for (const tx of paid) {
+    if (alreadyWithheld(tx.description, fields.deductions)) twice(tx.description);
+    // Expenses recorded with the pay move with it.
+    if (tx.date === receipt.date) tx.date = fields.date;
+    if (monthOf(tx.date) !== monthOf(fields.date)) fail(`${tx.description || 'An expense'} is paid from this in ${formatMonth(monthOf(tx.date))}. Change its date first.`);
+  }
+  return Object.assign(receipt, fields);
 }
 
-/** Remove a source. Past receipts are kept, so a source that has any is retired instead of erased. */
+/** Nothing points at this source, so it can go without a trace. */
+export const canRemoveSource = (state, id) => canDelete(state, id) && !billsFundedBy(state, id).length;
+
+/**
+ * Remove a source. Past receipts are kept, and bills it pays must stay flagged until someone
+ * chooses what pays them instead, so a source with either is retired rather than erased.
+ */
 export function removeIncomeSource(draft, id) {
   const source = requireItem(draft.incomeSources, id, 'That income source no longer exists.');
-  if (canDelete(draft, id)) {
+  if (canRemoveSource(draft, id)) {
     dropOwner(draft, 'incomeSources', id);
     return;
   }

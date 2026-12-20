@@ -9,7 +9,7 @@ Build on the existing BDGT website to help a household answer four questions qui
 3. If our income, expenses or savings plans change, how much will we have left each month?
 4. Where did this month's money come from, and where did it go?
 
-Make recording an expense the fastest action in the app. Treat income as a shared household resource. Account balances can be approximate, but every transaction must affect the budget exactly once.
+Make recording an expense the fastest action in the app. Pool income by default and let users pay selected expenses directly from an income source first. Account balances can be approximate, but every transaction must affect the budget exactly once.
 
 ## Implementation brief for Codex
 
@@ -25,7 +25,7 @@ Home opens on the current month. Keep the category list easy to reach even when 
 
 | Area | What the user sees and does |
 | --- | --- |
-| Monthly summary | Switch months and see combined net income, spending and goal contributions. Show **Remaining today** and **Projected month-end** side by side for the current month so upcoming commitments are visible. |
+| Monthly summary | Switch months and see combined net income, the amount entering the shared budget, spending and goal contributions. Show **Remaining today** and **Projected month-end** side by side for the current month so upcoming commitments are visible. |
 | Bill alerts | See overdue bills first, then bills due today and soon. Show name, amount, due date, time remaining and a **Mark paid** action. Collapse long lists behind a visible count and **View all**. |
 | Add an expense | Tap a category, enter the amount and save. On wider screens the list can use a grid. |
 | Recent expenses | Review and edit recent entries or open the full Activity list. |
@@ -43,9 +43,9 @@ Keep **Home**, **Activity**, **Accounts**, **Simulator** and **Goals** easy to r
 
 ### Shared income
 
-Show the flow from **combined gross income → deductions → shared net income → bills, everyday expenses and goal contributions → remaining budget**. Use a compact breakdown that works on a phone. Show both planned and actual amounts for the selected month.
+Show how much remains after each step from gross income to take-home pay, then to the shared budget after direct expenses, and finally to the remaining balance after shared spending and goal contributions. Use a compact breakdown that works on a phone. Show both planned and actual amounts for the selected month.
 
-Show combined income on Home. Keep individual source details in Income and in the optional source breakdown in Money Flow. Use neutral styling and user-defined or alphabetical ordering. Never rank earners or attribute household expenses to an individual source.
+Show combined income on Home. Show individual source details only in Income, when editing a funding choice and in the optional source breakdown in Money Flow. Use neutral styling and user-defined or alphabetical ordering. Never rank earners. Attribute an expense to a source only when the user explicitly links them.
 
 ### Income management
 
@@ -54,6 +54,14 @@ Show combined income on Home. Keep individual source details in Income and in th
 - Support one-time payments and recurring schedules. Generate expected payments and let users confirm the actual amount, receipt date and receiving account. A salary forecast alone never increases an account balance.
 - Allow fixed amounts, percentages, predefined formulas and manual deduction overrides per source. Support custom deductions such as loans or insurance. Deduct each item once before pooling take-home income.
 - Accept an already-net amount without applying deductions. For mixed entries, show gross and deductions for known amounts, add net-only receipts separately and label the combined net total. Never infer an unknown gross salary.
+
+### Expenses paid directly from income
+
+- Offer **Fund from** when adding or editing an expense or recurring bill. Default to **Shared budget**. Choosing **Income source** lets the user select a source and the payday or schedule to use. Also let users add or link these expenses from Income. Keep the optional **Paid from** account separate from this funding choice.
+- Support **Once**, **Every payment** and a recurring bill schedule. For example, a monthly insurance payment can come from the first salary payment of each month, even when the user is paid twice monthly. Reuse the bill's existing schedule and reminders. Allow an override or skip for one occurrence without changing future ones.
+- Apply direct expenses to take-home pay after payroll deductions. Only the remainder enters the shared budget. Keep these expenses in Activity and their spending categories. Exclude any amount already withheld through payroll or already deducted from a net-only entry.
+- Preview the linked expenses and the amount going to the household when confirming a receipt. Allow amount adjustments or deferral. On confirmation, automatically record each accepted expense once and resolve its bill reminder. Reuse any existing linked payment. A scheduled receipt alone affects projections only. BDGT records payments locally and never initiates a bank transfer.
+- If the selected payment is missing or insufficient, flag the uncovered amount and keep the affected bill open. Let the user adjust it, choose another payment or explicitly switch to the shared budget. Never silently charge the shared budget. Keep the full obligation in the forecast and show any funding gap even if the household as a whole has a surplus.
 
 ### Philippine salary preset
 
@@ -88,6 +96,7 @@ Give each occurrence a stable identity tied to its schedule and original due dat
 | Action | Household budget | Account tracking |
 | --- | --- | --- |
 | Receive income | Add net income once | Increase the selected account if supplied |
+| Pay directly from income | Count the direct expense once before pooling the remainder | When the same account receives the pay and covers the expense, credit take-home pay and debit the expense once. The net balance change equals the remainder. |
 | Record spending or pay a regular bill | Count one expense | Reduce the selected asset balance or increase card debt |
 | Leave the account unspecified | Count the entry normally | Leave balances unchanged |
 | Transfer funds or correct a balance | No income or spending | Update the affected balances |
@@ -103,10 +112,13 @@ Plan each month using expected income after deductions, recurring bills, other s
 | Figure | Calculation |
 | --- | --- |
 | Net income | Gross receipts less their deductions, plus receipts entered as net |
-| Actual spending | Everyday expenses plus paid household bills, counted once |
+| Direct expenses | Expenses paid from a linked income receipt, including linked bills |
+| Amount entering the shared budget | Net income less direct expenses |
+| Shared spending | Everyday expenses and paid bills funded from the shared budget |
+| Actual spending | Direct expenses plus shared spending, counting each expense once |
 | Net goal contributions | Contributions less withdrawals back to spendable funds |
-| Remaining today | Net income received this month less actual spending and actual net goal contributions this month |
-| Projected month-end surplus | Forecast net income less forecast bills, other spending and net goal contributions |
+| Remaining today | Amount entering the shared budget this month less shared spending and actual net goal contributions this month |
+| Projected month-end surplus | Forecast net income less forecast direct expenses, shared spending and net goal contributions, counting each occurrence once |
 | Projected closing funds in Simulator | Opening spendable funds plus projected month-end surplus |
 
 Use actual dates for recorded cash movements. Forecast each scheduled item once, using the confirmed amount when available and the estimate while pending. A payment in a different month replaces the original forecast and appears in its payment month.
@@ -124,7 +136,7 @@ For a partially completed month, include only the unspent part of each everyday 
 
 Open a separate Simulator view using the household plan as the baseline. Let users choose a start month, opening spendable funds and a horizon of 3, 6, 12, 24 or 36 months. Default opening funds to zero when unknown. Keep money already set aside for goals out of this amount.
 
-1. Populate the baseline from scheduled income and deductions, bills, planned everyday spending, one-time items and active goals.
+1. Populate the baseline from scheduled income and deductions, bills, planned everyday spending, one-time items and active goals. Apply direct expenses before pooling each payment. Recalculate these amounts when simulated pay changes and flag any uncovered bills.
 2. Let users try a raise, temporary income gap, bonus, bill change, large purchase, spending adjustment or revised goal contribution. Support effective dates and optional end dates.
 3. Show monthly opening funds, net income, bills, other expenses, goal contributions, surplus or deficit and closing funds. Carry each closing amount into the next month. Provide a trend chart and an accessible monthly table.
 4. Distinguish a monthly deficit from a negative closing balance. Highlight the first month funds fall below zero and show how the scenario changes goal completion dates.
@@ -134,7 +146,7 @@ Open a separate Simulator view using the household plan as the baseline. Let use
 
 - Autosave accepted changes to browser `localStorage` and restore on reopening. If storage fails, show a clear warning, keep current work in memory and offer JSON export.
 - Provide **Export JSON** and **Import JSON** in Settings. Explain that browser data is local to this browser and device and that the downloaded file is a portable backup.
-- Export a versioned JSON document containing preferences, categories, accounts, transactions, income sources, deduction settings, schedules, occurrence states, monthly plans, overrides, goals, contribution history and saved scenarios. Preserve stable IDs and links. Recompute derived totals on load.
+- Export a versioned JSON document containing preferences, categories, accounts, transactions, income sources, deduction settings, schedules, occurrence states, monthly plans, overrides, goals, contribution history and saved scenarios. Preserve stable IDs, funding choices and links between sources, receipts, bills and expenses. Treat expenses in older backups without a funding choice as shared. Recompute derived totals on load.
 - Validate file structure, supported version, amounts, dates, IDs and references before replacing any data. Show a summary, offer a backup and require confirmation before overwriting existing data. Canceling or rejecting an invalid file must leave current data intact.
 
 ## 9. Money Flow
@@ -144,9 +156,10 @@ Add a dedicated **Money Flow** view with an interactive Sankey diagram. Each ban
 ### What the diagram shows
 
 - **Income sources.** Combine sources by default. A **Show individual income sources** toggle reveals each source's name and amount. Turning it off also hides source details in tooltips and the accessible table. Home stays combined.
-- **Payroll deductions.** Split known gross income into deductions by type and take-home pay. Send net-only receipts directly to the shared pool. Never invent gross amounts or deduct payroll items twice.
-- **Shared budget.** Merge all take-home income before splitting it by destination. End source colors at the pool so the diagram never suggests which earner paid a particular bill.
-- **Spending.** Show a branch for each expense category. Selecting a category reveals its individual expenses and recurring bills, with dates and amounts. Count each bill once, within its category.
+- **Payroll deductions.** Split known gross income into deductions by type and take-home pay. Net-only receipts start at take-home pay. Never invent gross amounts or deduct payroll items twice.
+- **Direct expenses.** Branch these payments off before the shared pool. Combine them by category by default. When source details are visible, show each direct payment branching from the selected source's take-home pay to its expense category.
+- **Shared budget.** Merge only the remainder of each receipt. End source colors at the pool. Never draw a direct expense from the pool a second time.
+- **Spending.** A category can receive both direct and shared payments. Show its combined total and let users expand it to see individual expenses and recurring bills, with dates and amounts. Count each payment once.
 - **Goals and remainder.** Show contributions to each goal separately from spending. Show withdrawals as funds returned from goals. Route any surplus to **Remaining**. For a deficit, show the negative balance and a **Shortfall** band covering the gap. Exclude that band from income.
 
 ### Controls and behavior
@@ -163,6 +176,9 @@ Use fictional fixtures. The deduction amounts below are test inputs, independent
 | --- | --- |
 | Quick entry | With no accounts, select Food, enter ₱125.50 and save. One expense appears today. Reloading preserves it. |
 | Pooled income | A ₱50,000 salary with ₱5,000 manual deductions plus a ₱10,000 net bonus gives ₱55,000 combined net. Home shows no contributor comparison. |
+| Direct recurring expense | A ₱50,000 salary less ₱5,000 in payroll deductions leaves ₱45,000 take-home pay. A ₱3,000 recurring insurance payment comes directly from that salary. Confirming pay puts ₱42,000 into the shared budget, records one Insurance expense and clears the reminder. After ₱2,000 in shared groceries, total spending is ₱5,000 and ₱40,000 remains. |
+| Twice-monthly pay | Link a ₱3,000 monthly bill to the first of two ₱20,000 net paychecks. The two payments contribute ₱17,000 and ₱20,000 to the pool. Money Flow shows one ₱3,000 branch before the pool. Reloading or restoring a backup preserves the link and the single payment. |
+| Insufficient income | A ₱2,000 receipt cannot cover a linked ₱3,000 bill. Show the ₱1,000 gap, leave the bill unpaid and make no automatic charge to shared funds. |
 | Money Flow breakdown | Using the pooled income example, show ₱55,000 net by default. Reveal the two sources and the ₱5,000 deduction. With ₱14,000 in rent, ₱6,000 in groceries and ₱5,000 saved toward a goal, show ₱30,000 remaining. Groceries represent 30% of spending. Hiding the sources leaves every total unchanged. |
 | Money Flow forecast | With ₱10,000 received, ₱8,000 spent and a ₱3,000 unpaid utility bill, Actual shows ₱2,000 remaining. Projected shows a ₱1,000 shortfall. Pay the bill and open Utilities. The payment appears once and both views show the same shortfall. |
 | Upcoming commitments | With ₱20,000 received, ₱5,000 spent, a ₱3,000 unpaid bill and ₱2,000 still planned for a goal, Home shows ₱15,000 remaining today and ₱10,000 projected at month-end. Paying the bill as estimated changes only the first figure to ₱12,000. |

@@ -9,6 +9,7 @@ It is a static site: plain HTML, CSS and JavaScript modules, with no build step,
 - Everything is saved in this browser's `localStorage`, on this device. Nothing is uploaded, and the page's security policy blocks network requests.
 - Clearing browser data erases it, and other browsers or devices cannot see it. Use **Settings → Export JSON** for backups.
 - The backup is plain text. Keep it somewhere private.
+- Backups from before direct expenses still import, and everything in them is treated as shared. Data saved by this version cannot be opened by an older copy of BDGT.
 - On `https://<user>.github.io/<repository>/`, every project site of the same GitHub user shares one browser storage area. Only publish BDGT next to sites you trust, or give it its own domain.
 
 ## Run it locally
@@ -42,6 +43,9 @@ Push changes to `main` to publish updates. All links are relative and views live
 
 | Figure | Meaning |
 | --- | --- |
+| Direct expenses | Expenses paid out of a payment before the rest is shared |
+| Shared budget | Net income, less direct expenses |
+| Spending | Direct and shared expenses together |
 | Remaining today | Net income received this month, less spending and goal contributions so far |
 | Projected month-end | The same, plus everything still expected this month |
 
@@ -52,6 +56,20 @@ Push changes to `main` to publish updates. All links are relative and views live
 - A category limit only warns. It covers all spending in the category, including bills.
 - Simulator scenarios never change real data. There is no "apply" action.
 
+## Expenses paid directly from income
+
+An expense or bill is normally paid from the shared budget. Set **Fund from** to **Income source** when it comes out of someone's pay first. You can also add or link one from the source under **Income**.
+
+- **Which payment:** a bill can use the first or last payment of the month it is due, the latest payment on or before its due date, or every payment. One occurrence can use a different payment without changing the rest.
+- **Confirming pay** lists what that payment covers and what is left for the shared budget. Each item can be paid, given another amount, moved to the next payment, left unpaid, paid from the shared budget, or marked as already taken out. Confirming records each expense once and clears its reminder. If it was already recorded, that record is used.
+- **Not enough pay:** the bill stays unpaid and the missing amount is shown, even if the household has money left over. The forecast still counts the whole bill. Nothing moves to the shared budget unless you choose it.
+- **A skipped payment** does not move its bills to another payday. They are flagged until you decide.
+- **Already deducted by payroll:** an expense with the same name as one of the source's payroll deductions is treated as the same payment, so it is not counted twice. Rename it if it is separate. For income entered as take-home only, BDGT cannot check this, so leave out anything already taken out.
+- An expense and the payment it comes from must be in the same month. Deleting a payment asks whether to delete the expenses it paid or move them to the shared budget.
+- Removing a source that pays for bills archives it. Its bills stay linked and are flagged.
+
+**Paid from** is separate: it only says which account the money left.
+
 ## Money Flow
 
 **Money Flow** draws the selected month as bands, all on one scale: twice the money is twice the width. Open it from the menu or with **View money flow** on Home.
@@ -59,6 +77,7 @@ Push changes to `main` to publish updates. All links are relative and views live
 - It rearranges the same monthly figures Home uses, so the totals always match. **Projected** adds what is still expected, including the unspent part of everyday plans.
 - Income starts as one combined band. Individual sources appear only after you turn them on, and the switch goes back off when you leave the view.
 - Income recorded only as take-home pay counts as it is. When it is mixed with gross pay, the starting total is called "combined income", because BDGT never guesses a gross amount.
+- Direct expenses branch off before the shared budget and go straight to their category. A category's total includes both kinds. Anything pay does not cover is drawn as a striped "Not covered by pay" band.
 - Each percentage names what it is a share of, such as "30% of spending".
 - Bands thinner than one pixel get a hairline so they stay visible. The table under the diagram lists every amount.
 
@@ -87,7 +106,7 @@ Not covered: year-end tax adjustment, the 13th-month exemption, supplementary pa
 
 | Path | Contents |
 | --- | --- |
-| `js/core/` | Money, dates, schedules, payroll, budget, money flow and its geometry, simulator, backups and storage. No page code. |
+| `js/core/` | Money, dates, schedules, payroll, direct expenses, budget, money flow and its geometry, simulator, backups and storage. No page code. |
 | `js/ui/` | Form, chart, diagram and layout helpers |
 | `js/views/` | One file per view |
 | `tests/` | Tests for `js/core/` |

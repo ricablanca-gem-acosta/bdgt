@@ -1,6 +1,7 @@
 import { runAll } from './harness.js';
 import './core.test.js';
 import './household.test.js';
+import './funding.test.js';
 import './flow.test.js';
 import './portability.test.js';
 

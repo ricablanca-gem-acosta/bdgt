@@ -12,6 +12,8 @@ export const FREQUENCIES = [
   ['annual', 'Yearly'],
   ['custom', 'Custom interval'],
 ];
+/** Follows the paydays of an income source. Only bills funded by one can use it. */
+export const PAYDAY = 'payday';
 export const UNITS = [['day', 'days'], ['week', 'weeks'], ['month', 'months']];
 
 const DAY_STEP = { weekly: 7, biweekly: 14 };
@@ -47,7 +49,7 @@ export function normalizeSchedule(s) {
 
 export function scheduleProblem(s) {
   if (!s || typeof s !== 'object') return 'Choose a schedule.';
-  if (!FREQUENCIES.some(([key]) => key === s.freq)) return 'Choose how often this repeats.';
+  if (s.freq !== PAYDAY && !FREQUENCIES.some(([key]) => key === s.freq)) return 'Choose how often this repeats.';
   if (!isDate(s.start)) return 'Enter a valid date.';
   if (s.end != null && (!isDate(s.end) || s.end < s.start)) return 'The end date must be on or after the first date.';
   if (s.day != null && !(Number.isInteger(s.day) && s.day >= 1 && s.day <= 31)) return 'The day of the month must be from 1 to 31.';
@@ -112,6 +114,7 @@ export function patternDates(s, month) {
 export function describeSchedule(s) {
   const until = s.end ? ` until ${formatDate(s.end)}` : '';
   switch (s.freq) {
+    case PAYDAY: return `Every payment${until}`;
     case 'once': return `Once, ${formatDate(s.start)}`;
     case 'weekly': return `Every ${weekday(s.start)}${until}`;
     case 'biweekly': return `Every second ${weekday(s.start)}${until}`;

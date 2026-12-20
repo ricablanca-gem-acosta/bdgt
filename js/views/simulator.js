@@ -141,16 +141,27 @@ function outcome(base, result, changed) {
     result.firstNegative
       ? h('p', { class: 'note bad' }, icon('alert'), h('span', {}, h('strong', {}, `Funds first fall below zero in ${formatMonth(result.firstNegative)}.`), ' You would need savings or credit to cover the gap.'))
       : h('p', { class: 'note good' }, icon('check'), 'Funds stay at or above zero the whole time.'),
+    uncoveredNote(result),
     result.deficits > 0 && h('p', { class: 'note warn' }, icon('alert'), `${result.deficits === 1 ? '1 month spends' : `${result.deficits} months spend`} more than comes in. A deficit only becomes a problem when funds run out.`));
+}
+
+/** Bills that simulated pay cannot cover. They still count in the totals. */
+function uncoveredNote({ rows }) {
+  const list = rows.flatMap((r) => r.uncovered.map((b) => `${b.name} in ${formatMonth(r.month)}, ${formatMoney(b.amount)}`));
+  return list.length > 0 && h('div', { class: 'note warn' }, icon('alert'), h('div', {},
+    h('p', {}, h('strong', {}, 'Some bills are not covered by the pay they are linked to.'), ' They are still counted below.'),
+    h('ul', {}, list.slice(0, 5).map((text) => h('li', {}, text)), list.length > 5 && h('li', {}, `and ${list.length - 5} more`))));
 }
 
 const monthTable = (result) => h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'Monthly projection, scrolls sideways' },
   h('table', { class: 'data' },
     h('caption', {}, 'Monthly projection'),
-    h('thead', {}, h('tr', {}, ['Month', 'Opening', 'Net income', 'Bills', 'Other expenses', 'Goals', 'Surplus or deficit', 'Closing'].map((t) => h('th', { scope: 'col' }, t)))),
+    h('thead', {}, h('tr', {}, ['Month', 'Opening', 'Net income', 'Direct expenses', 'Shared bills', 'Other expenses', 'Goals', 'Surplus or deficit', 'Closing'].map((t) => h('th', { scope: 'col' }, t)))),
     h('tbody', {}, result.rows.map((r) => h('tr', { class: r.negative ? 'negative-row' : '' },
       h('th', { scope: 'row' }, formatMonth(r.month, { short: true })),
-      h('td', {}, money(r.opening)), h('td', {}, money(r.netIncome)), h('td', {}, money(r.bills)), h('td', {}, money(r.other)), h('td', {}, money(r.goals)),
+      h('td', {}, money(r.opening)), h('td', {}, money(r.netIncome)),
+      h('td', {}, money(r.direct + r.gap), r.gap > 0 && h('span', { class: 'cell-note bad' }, `${formatMoney(r.gap)} not covered`)),
+      h('td', {}, money(r.bills)), h('td', {}, money(r.other)), h('td', {}, money(r.goals)),
       h('td', {}, money(r.surplus, { plus: true }), r.deficit && h('span', { class: 'cell-note' }, 'Deficit')),
       h('td', {}, money(r.closing), r.negative && h('span', { class: 'cell-note bad' }, r.month === result.firstNegative ? 'First below zero' : 'Below zero')))))));
 

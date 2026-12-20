@@ -5,7 +5,7 @@ import { describeSchedule } from '../core/schedule.js';
 import { h } from '../ui/dom.js';
 import { changeOne, setSkipped } from '../ui/forms.js';
 import { billForm } from '../ui/setup.js';
-import { billRow, button, card, disclosure, empty, money, monthSwitcher, pageHead, tag } from '../ui/parts.js';
+import { billRow, button, card, disclosure, empty, fundingText, money, monthSwitcher, pageHead, tag } from '../ui/parts.js';
 
 export function bills(ctx) {
   const { state, today, month } = ctx;
@@ -48,6 +48,7 @@ function billCard({ state, today }, bill) {
     h('div', { class: 'card-head' }, h('h3', {}, bill.name), h('span', { class: 'tags' }, !bill.archived && isPaused(bill) && tag('Paused'), tag(isCardBill(bill) ? 'Card payment' : categoryName(state, bill.categoryId)))),
     h('p', { class: 'figure-value small' }, segment.variable && h('span', { class: 'of' }, 'about '), money(segment.amount)),
     h('p', { class: 'row-sub' }, describeSchedule(segment.schedule)),
+    segment.funding && h('p', { class: 'row-sub' }, `${fundingText(segment)}.`),
     h('p', { class: 'row-sub' }, next ? `Next: ${formatDate(next.date)}. ${reminder}.` : isPaused(bill) ? 'No reminders while this is paused.' : 'Nothing left to pay.'),
     bill.accountId && h('p', { class: 'row-sub' }, `Usually paid from ${accountName(state, bill.accountId)}`),
     bill.notes && h('p', { class: 'row-sub' }, bill.notes),

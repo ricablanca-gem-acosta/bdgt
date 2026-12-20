@@ -5,6 +5,7 @@ import { addMonths, diffMonths, monthOf } from './dates.js';
 import { sum } from './money.js';
 import { byId, estimateIncome, isCardBill } from './model.js';
 import { goalForecast, goalRemaining, monthSummary } from './budget.js';
+import { allocate } from './funding.js';
 
 export const HORIZONS = [3, 6, 12, 24, 36];
 const GOAL_SEARCH_MONTHS = 600;
@@ -64,13 +65,18 @@ export function runScenario(state, scenario, today) {
     const month = addMonths(start, i);
     const { actual, items, forecast } = monthSummary(state, month, today);
     const netIncome = actual.net + sum(items.income, incomeNet) + monthly('extra', month) + oneTime('bonus', month);
+    // Simulated pay may cover less of the bills linked to it, or more.
+    const linked = allocate(state, items.unpaid, { netOf: incomeNet, amountOf: billAmount });
+    const direct = actual.direct + sum(linked, (b) => b.covered);
+    const uncovered = linked.filter((b) => b.gap > 0).map((b) => ({ name: b.o.owner.name, date: b.o.date, amount: b.gap }));
+    const gap = sum(uncovered, (b) => b.amount);
     const bills = actual.bills + sum(items.bills.filter((o) => !isCardBill(o.owner)), billAmount) + monthly('newBill', month);
     const everyday = Math.max(actual.everyday, forecast.everyday + monthly('spending', month), 0);
     const other = everyday + oneTime('purchase', month);
     const goalMoney = actual.goals + sum(goals, (g) => g.rows[diffMonths(current, month)].amount);
-    const surplus = netIncome - bills - other - goalMoney;
+    const surplus = netIncome - direct - gap - bills - other - goalMoney;
     const closing = opening + surplus;
-    rows.push({ month, opening, netIncome, bills, other, goals: goalMoney, surplus, closing, deficit: surplus < 0, negative: closing < 0 });
+    rows.push({ month, opening, netIncome, direct, pool: netIncome - direct, gap, uncovered, bills, other, goals: goalMoney, surplus, closing, deficit: surplus < 0, negative: closing < 0 });
     opening = closing;
   }
 

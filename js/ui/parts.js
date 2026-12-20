@@ -4,7 +4,8 @@ import { addMonths, formatDate, formatDay, formatMonth, monthOf, timeUntil } fro
 import { formatMoney } from '../core/money.js';
 import { ACCOUNT_TYPES, STATUS_LABELS, accountName, activeAccounts, billStatus, byId, categoryName, labelOf } from '../core/model.js';
 import { h, hasIcon, icon, select } from './dom.js';
-import { editExpense, editPayment, markPaid } from './forms.js';
+import { FUNDING_RULES, EVERY, coverageOf, isDirect } from '../core/funding.js';
+import { changeOne, editExpense, editPayment, markPaid } from './forms.js';
 
 export const button = (label, onclick, props = {}) => h('button', { type: 'button', class: 'button', onclick, ...props }, label);
 export const iconButton = (name, label, onclick, props = {}) => h('button', { type: 'button', class: 'button icon-only', 'aria-label': label, title: label, onclick, ...props }, icon(name));
@@ -50,25 +51,42 @@ export function expenseRow(state, tx, today) {
   const details = [formatDay(tx.date, today), tx.description && category.name, tx.accountId && accountName(state, tx.accountId)].filter(Boolean).join(' · ');
   return h('li', {}, h('button', { type: 'button', class: 'row', fk: `tx-${tx.id}`, onclick: () => editExpense(tx) },
     categoryMark(category),
-    h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, title, tx.occurrenceId && tag('Bill')), h('span', { class: 'row-sub' }, details)),
+    h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, title, tx.occurrenceId && [' ', tag('Bill')], isDirect(tx) && [' ', tag('From income')]), h('span', { class: 'row-sub' }, details)),
     money(tx.amount)));
+}
+
+/** What a bill's pay does not cover, and why. Never says whose pay it is. */
+export function gapText({ gap, payday, missed }) {
+  if (payday) return `${formatMoney(gap)} is not covered by the ${formatDate(payday.tx?.date ?? payday.date, { year: false })} payment`;
+  return missed ? `The payment for this has passed, so ${formatMoney(gap)} is not covered` : `No payment to take this from, so ${formatMoney(gap)} is not covered`;
+}
+/** How a bill is usually paid, or an empty string for the shared budget. */
+export function fundingText({ funding }) {
+  if (!funding) return '';
+  const [, rule] = FUNDING_RULES.find(([key]) => key === funding.rule);
+  return funding.rule === EVERY ? 'Paid from income' : `Paid from income: ${rule[0].toLowerCase()}${rule.slice(1)}`;
 }
 
 /** One due bill with its status, timing and the action that settles it. */
 export function billRow(state, o, today, extra = []) {
   const status = billStatus(o, today);
   const open = o.status === 'pending';
+  const cover = coverageOf(state, o, today);
+  const short = cover?.gap > 0;
   const when = open ? `${formatDate(o.date, { year: o.date.slice(0, 4) !== today.slice(0, 4) })}, ${timeUntil(o.date, today)}`
     : o.tx ? `Paid ${formatDate(o.tx.date)}` : `Was due ${formatDate(o.date)}`;
   return h('li', { class: 'bill-row' },
     h('div', { class: 'bill-main' },
-      h('p', { class: 'row-title' }, o.owner.name, o.owner.kind === 'card' && tag('Card payment')),
-      h('p', { class: 'row-sub' }, statusChip(status), h('span', {}, when))),
+      h('p', { class: 'row-title' }, o.owner.name, o.owner.kind === 'card' && [' ', tag('Card payment')], (cover || o.tx?.receiptId) && [' ', tag('From income')]),
+      h('p', { class: 'row-sub' }, statusChip(status), h('span', {}, when)),
+      short && h('p', { class: 'row-sub gap' }, icon('alert', 'icon small'), h('span', {}, gapText(cover))),
+      !short && cover?.payday?.date > o.date && h('p', { class: 'row-sub' }, `Waits for the ${formatDate(cover.payday.date, { year: false })} payment`)),
     h('div', { class: 'bill-side' },
       h('p', { class: 'bill-amount' }, open && o.segment.variable && h('span', { class: 'about' }, 'about '), money(o.tx ? o.tx.amount : o.amount)),
       h('div', { class: 'bill-actions' },
         open && button('Mark paid', () => markPaid(o), { class: 'button primary small', fk: `pay-${o.id}`, 'aria-label': `Mark ${o.owner.name}, due ${formatDate(o.date)}, as paid` }),
         o.tx && button('Edit', () => editPayment(o.tx), { class: 'button small', fk: `edit-${o.id}`, 'aria-label': `Edit payment for ${o.owner.name}` }),
+        short && !extra?.length && button('Change', () => changeOne(o), { class: 'button small', fk: `change-${o.id}`, 'aria-label': `Change what pays ${o.owner.name}, due ${formatDate(o.date)}` }),
         extra)));
 }
 

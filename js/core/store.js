@@ -1,6 +1,6 @@
 // Holds the live data and keeps it in this browser's localStorage.
 
-import { clone, emptyState, seal } from './model.js';
+import { clone, emptyState, seal, upgradeState } from './model.js';
 import { readBackup, validateState } from './backup.js';
 import { UserError } from './actions.js';
 
@@ -23,7 +23,7 @@ export function createStore(storage) {
     const problems = [];
     let data = null;
     try {
-      data = JSON.parse(text);
+      data = upgradeState(JSON.parse(text));
       problems.push(...validateState(data));
     } catch {
       problems.push('The saved data is not valid JSON.');

@@ -55,7 +55,7 @@ function busy() {
 describe('Money Flow', () => {
   test('shows pooled income, its deduction, spending, goals and what remains', () => {
     const flow = moneyFlow(pooled(), MONTH, TODAY);
-    equal(flow.totals, { income: P(60000), deductions: P(5000), net: P(55000), spending: P(20000), contributed: P(5000), returned: 0, goals: P(5000), remaining: P(30000), shortfall: 0 });
+    equal(flow.totals, { income: P(60000), deductions: P(5000), net: P(55000), direct: 0, pool: P(55000), shared: P(20000), gap: 0, spending: P(20000), contributed: P(5000), returned: 0, goals: P(5000), remaining: P(30000), shortfall: 0 });
     equal(names(flow, 'income'), ['Combined income'], 'one node, so neither source can be worked out');
     equal([named(flow, 'Groceries').amount, named(flow, 'Groceries').share], [P(6000), '30% of spending']);
     equal(named(flow, 'Salary loan').share, '8.3% of combined income');

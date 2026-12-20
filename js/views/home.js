@@ -5,7 +5,7 @@ import { awaitingConfirmation, expenses, limitWarnings, monthSummary } from '../
 import { h, icon } from '../ui/dom.js';
 import { addExpense } from '../ui/forms.js';
 import { billForm } from '../ui/setup.js';
-import { billRow, button, card, categoryMark, expenseRow, link, money, monthSwitcher } from '../ui/parts.js';
+import { billRow, button, card, categoryMark, expenseRow, gapText, link, money, monthSwitcher } from '../ui/parts.js';
 
 const SHOWN_ALERTS = 2; // a phone shows one, see .alerts in app.css
 let showAllAlerts = false;
@@ -18,7 +18,7 @@ export function home(ctx) {
     h('h1', { class: 'visually-hidden', tabindex: -1 }, 'Home'),
     h('div', { class: 'home' },
       summaryCard(ctx, summary),
-      h('div', { class: 'home-main' }, addCard(ctx), isNew && welcome(), limits(ctx)),
+      h('div', { class: 'home-main' }, addCard(ctx), isNew && welcome(), limits(ctx, summary)),
       h('div', { class: 'home-side' }, alertsCard(ctx), recentCard(ctx))),
   ];
 }
@@ -29,22 +29,23 @@ function summaryCard(ctx, s) {
   const figure = (label, value, note, main) => h('div', { class: `figure ${main ? 'main' : ''}` }, h('p', { class: 'figure-label' }, label), h('p', { class: 'figure-value' }, money(value)), note && h('p', { class: 'figure-note' }, note));
   const isCurrent = s.when === 'current';
   const figures = isCurrent
-    ? [figure('Remaining today', s.remainingToday, 'Income received, less spending and goals', true), figure('Projected month-end', s.forecast.surplus, 'After everything still to come')]
+    ? [figure('Remaining today', s.remainingToday, 'Shared budget so far, less spending and goals', true), figure('Projected month-end', s.forecast.surplus, 'After everything still to come')]
     : s.when === 'past'
       ? [figure('Left over', s.actual.remaining, `What ${formatMonth(s.month)} ended with`, true)]
       : [figure('Projected surplus', s.forecast.surplus, `Expected for ${formatMonth(s.month)}`, true)];
 
   const { pending: p } = s;
   // This month shows what is still to come, so actual plus "to come" adds up to the projection.
-  const part = (label, actual, plan, left, route) => h('a', { class: 'part', href: `#/${route}`, fk: `part-${route}` },
+  const part = (label, actual, plan, left, route, key = route) => h('a', { class: 'part', href: `#/${route}`, fk: `part-${key}` },
     h('span', { class: 'part-label' }, label),
     h('span', { class: 'part-value' }, money(s.when === 'future' ? plan : actual)),
     h('span', { class: 'part-note' }, s.when === 'future' ? 'planned'
       : s.when === 'past' ? [`of ${formatMoney(plan)}`, h('span', { class: 'visually-hidden' }, ' planned')]
-        : left ? [`+${formatMoney(left)}`, h('span', {}, ' to come')] : 'nothing to come'));
+        : left ? [formatMoney(left, { plus: true }), h('span', {}, ' to come')] : 'nothing to come'));
 
   const coming = [
-    [p.income, 'income'], [-p.bills, p.carriedOver ? `bills, ${formatMoney(p.carriedOver)} of it overdue from earlier months` : 'bills'], [-p.everyday, 'everyday plan'], [-p.goals, 'goals'],
+    [p.income, 'income'], [-p.direct, 'paid directly from income'], [-p.gap, 'not covered by pay'],
+    [-p.bills, p.carriedOver ? `bills, ${formatMoney(p.carriedOver)} of it overdue from earlier months` : 'bills'], [-p.everyday, 'everyday plan'], [-p.goals, 'goals'],
   ].filter(([amount]) => amount !== 0);
 
   return card({ class: 'summary' },
@@ -52,12 +53,14 @@ function summaryCard(ctx, s) {
     h('div', { class: 'figures' }, figures),
     h('div', { class: 'parts' },
       part('Net income', s.actual.net, s.planned.net, p.income, 'income'),
-      part('Spending', s.actual.spending, s.planned.spending, p.bills + p.everyday, 'plan'),
+      part('Shared budget', s.actual.pool, s.planned.pool, p.income - p.direct, 'income', 'shared'),
+      part('Spending', s.actual.spending, s.planned.spending, p.direct + p.gap + p.bills + p.everyday, 'plan'),
       part('Goals', s.actual.goals, s.planned.goals, p.goals, 'goals')),
     isCurrent && coming.length > 0 && h('p', { class: 'coming' }, 'Still to come: ', coming.map(([amount, label], i) => [i > 0 && ', ', money(amount, { plus: true }), ` ${label}`]), '.',
       p.cardPayments > 0 && ` Card payments of ${formatMoney(p.cardPayments)} are also due, for purchases already counted as spending.`),
-    isCurrent && waitingNote(ctx),
-    h('a', { class: 'link flow-link', href: '#/flow', fk: 'view-flow' }, icon('flow', 'icon small'), 'View money flow'));
+    h('div', { class: 'summary-links' },
+      isCurrent && waitingNote(ctx),
+      h('a', { class: 'link flow-link', href: '#/flow', fk: 'view-flow' }, icon('flow', 'icon small'), 'View money flow')));
 }
 
 function waitingNote({ state, today, month }) {
@@ -65,8 +68,8 @@ function waitingNote({ state, today, month }) {
   if (!waiting.length) return null;
   const older = waiting.filter((o) => o.date.slice(0, 7) < month).length;
   return h('p', { class: 'waiting' }, icon('income', 'icon small'), h('span', {},
-    link(`${waiting.length} expected ${waiting.length === 1 ? 'payment' : 'payments'} to confirm`, 'income', { fk: 'confirm-income' }),
-    older > 0 && `, ${older === waiting.length ? '' : `${older} `}from earlier and not counted here`));
+    link(`${waiting.length} ${waiting.length === 1 ? 'payment' : 'payments'} to confirm`, 'income', { fk: 'confirm-income' }),
+    older > 0 && h('span', { class: 'waiting-note' }, `, ${older === waiting.length ? '' : `${older} `}from earlier and not counted here`)));
 }
 
 function alertsCard({ state, today, render }) {
@@ -91,9 +94,14 @@ const addCard = ({ state }) => card({ title: 'Add an expense', class: 'add-card'
   h('ul', { class: 'category-grid' }, activeCategories(state).map((c) => h('li', {},
     h('button', { type: 'button', class: 'category', fk: `add-${c.id}`, onclick: () => addExpense(c.id) }, categoryMark(c), h('span', {}, c.name))))));
 
-function limits({ state, month }) {
+/** Things worth a look this month: spending limits, and bills their pay does not cover. */
+function limits({ state, month, today }, summary) {
+  // Bills already listed under "Bills to handle" carry the same warning there.
+  const listed = new Set(billAlerts(state, today).map((o) => o.id));
+  const gaps = summary.gaps.filter((b) => !listed.has(b.o.id));
   const warnings = limitWarnings(state, month).filter((l) => l.level !== 'ok');
-  return warnings.length > 0 && h('ul', { class: 'limits' }, warnings.map((l) => h('li', { class: `note ${l.level === 'over' ? 'bad' : 'warn'}` }, icon('alert'),
+  return warnings.length + gaps.length > 0 && h('ul', { class: 'limits' }, gaps.map((b) => h('li', { class: 'note bad' }, icon('alert'),
+    h('span', {}, h('strong', {}, b.o.owner.name), `, due ${formatDate(b.o.date, { year: false })}. ${gapText(b)}. `, link('Choose what pays it', 'bills')))), warnings.map((l) => h('li', { class: `note ${l.level === 'over' ? 'bad' : 'warn'}` }, icon('alert'),
     h('span', {}, h('strong', {}, l.name), l.level === 'over' ? ` is ${formatMoney(l.spent - l.limit)} over its ` : ` has ${formatMoney(l.limit - l.spent)} left of its `, link(`${formatMoney(l.limit)} limit`, 'plan')))));
 }
 

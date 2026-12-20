@@ -3,9 +3,8 @@
 
 import { addMonths, diffMonths, monthEnd, monthOf, monthStart } from './dates.js';
 import { sum } from './money.js';
-import {
-  UNPLANNED, billsInMonth, categoryName, estimateIncome, inMonth, incomeInMonth, isCardBill, unresolved,
-} from './model.js';
+import { UNPLANNED, categoryName, estimateIncome, inMonth, incomeInMonth, isCardBill, unresolved } from './model.js';
+import { allocate, isDirect, openBills, plannedBills } from './funding.js';
 
 // ------------------------------------------------------------------ plans
 
@@ -21,11 +20,11 @@ export function planFor(state, categoryId, month) {
 }
 
 const isEveryday = (tx) => tx.kind === 'expense' && !tx.occurrenceId;
-const isBillPayment = (tx) => tx.kind === 'expense' && Boolean(tx.occurrenceId);
 
 /**
  * Everyday spending against plan, one row per category that has either.
- * Categories without a plan share the "everything else" plan.
+ * Categories without a plan share the "everything else" plan. One-off expenses paid directly from
+ * income use up the plan as well: the plan is what the month needs, whichever money pays for it.
  */
 export function everydayRows(state, month) {
   const actual = new Map();
@@ -148,13 +147,32 @@ function poolIncome(items) {
   return { gross, deductions, netOnly, net: gross - deductions + netOnly };
 }
 
+/**
+ * The steps from take-home pay to what is left. `direct` is paid from income before it is shared,
+ * `pool` is what enters the shared budget, and `bills` and `everyday` come out of that. `gap` is
+ * what a payday cannot cover of the bills linked to it. It is never drawn from the pool, but it is
+ * still owed, so it counts as spending and lowers what remains.
+ */
+function steps({ net, direct, gap = 0, bills, everyday, goals }) {
+  const shared = bills + everyday;
+  const spending = direct + gap + shared;
+  return { net, direct, gap, pool: net - direct, bills, everyday, shared, spending, goals, remaining: net - spending - goals };
+}
+
 function actualFigures(transactions) {
   const income = poolIncome(transactions.filter((tx) => tx.kind === 'income'));
-  const bills = sum(transactions.filter(isBillPayment), (tx) => tx.amount);
-  const everyday = sum(transactions.filter(isEveryday), (tx) => tx.amount);
-  const goals = sum(transactions.filter((tx) => tx.kind === 'goal'), signedGoal);
-  const spending = bills + everyday;
-  return { ...income, bills, everyday, spending, goals, remaining: income.net - spending - goals };
+  const spent = transactions.filter((tx) => tx.kind === 'expense');
+  const shared = spent.filter((tx) => !isDirect(tx));
+  return {
+    ...income,
+    ...steps({
+      net: income.net,
+      direct: sum(spent.filter(isDirect), (tx) => tx.amount),
+      bills: sum(shared.filter((tx) => !isEveryday(tx)), (tx) => tx.amount),
+      everyday: sum(shared.filter(isEveryday), (tx) => tx.amount),
+      goals: sum(transactions.filter((tx) => tx.kind === 'goal'), signedGoal),
+    }),
+  };
 }
 
 export function monthSummary(state, month, today) {
@@ -163,13 +181,12 @@ export function monthSummary(state, month, today) {
   const actual = actualFigures(inMonth(state, month));
 
   const incomeDue = incomeInMonth(state, month);
-  const billsDue = billsInMonth(state, month);
   const everyday = everydayRows(state, month);
   const ahead = diffMonths(current, month);
 
   // Planned: what this month was meant to look like, whether or not it has happened yet.
   const plannedIncome = poolIncome(incomeDue.filter((o) => o.status !== 'skipped').map((o) => estimateIncome(o)));
-  const plannedBills = sum(billsDue.filter((o) => o.status !== 'skipped' && !isCardBill(o.owner)), (o) => o.amount);
+  const meant = plannedBills(state, month);
   const plannedEveryday = sum(everyday, (r) => r.planned);
   const goalPlan = (goal) => {
     if (when === 'future') return goalForecast(state, goal, today, ahead + 1)[ahead].amount;
@@ -178,17 +195,16 @@ export function monthSummary(state, month, today) {
   };
   const plannedGoals = sum(state.goals, goalPlan);
   const planned = {
-    ...plannedIncome, bills: plannedBills, everyday: plannedEveryday, spending: plannedBills + plannedEveryday, goals: plannedGoals,
-    remaining: plannedIncome.net - plannedBills - plannedEveryday - plannedGoals,
+    ...plannedIncome,
+    ...steps({ net: plannedIncome.net, direct: meant.direct, gap: meant.gap, bills: meant.shared, everyday: plannedEveryday, goals: plannedGoals }),
   };
 
   // Pending: what is still to come. A finished month has nothing left to forecast.
   const open = when !== 'past';
   const pendingIncome = open ? incomeDue.filter((o) => o.status === 'pending') : [];
-  const overdue = when === 'current'
-    ? state.bills.flatMap((b) => unresolved(state, b, monthEnd(addMonths(month, -1))))
-    : [];
-  const pendingBills = open ? [...overdue, ...billsDue.filter((o) => o.status === 'pending')] : [];
+  const unpaid = openBills(state, month, today);
+  const pendingBills = unpaid.filter((b) => !b.direct).map((b) => b.o);
+  const pendingDirect = allocate(state, unpaid);
   const pendingGoals = open
     ? state.goals.map((goal) => ({ goal, amount: when === 'future' ? goalPlan(goal) : goalForecast(state, goal, today, 1)[0].amount })).filter((g) => g.amount > 0)
     : [];
@@ -196,22 +212,30 @@ export function monthSummary(state, month, today) {
     income: sum(pendingIncome, (o) => estimateIncome(o).net),
     incomeCount: pendingIncome.length,
     bills: sum(pendingBills.filter((o) => !isCardBill(o.owner)), (o) => o.amount),
-    carriedOver: sum(overdue.filter((o) => !isCardBill(o.owner)), (o) => o.amount),
+    direct: sum(pendingDirect, (b) => b.covered),
+    gap: sum(pendingDirect, (b) => b.gap),
+    carriedOver: sum(pendingBills.filter((o) => !isCardBill(o.owner) && monthOf(o.date) < month), (o) => o.amount),
     cardPayments: sum(pendingBills.filter((o) => isCardBill(o.owner)), (o) => o.amount),
     everyday: open ? sum(everyday, (r) => r.left) : 0,
     goals: sum(pendingGoals, (g) => g.amount),
   };
 
-  const forecast = {
+  const { remaining: surplus, ...expected } = steps({
     net: actual.net + pending.income,
+    direct: actual.direct + pending.direct,
+    gap: pending.gap,
     bills: actual.bills + pending.bills,
     everyday: actual.everyday + pending.everyday,
     goals: actual.goals + pending.goals,
-  };
-  forecast.surplus = forecast.net - forecast.bills - forecast.everyday - forecast.goals;
+  });
+  const forecast = { ...expected, surplus };
 
   const received = when === 'current' ? actualFigures(inMonth(state, month).filter((tx) => tx.date <= today)) : actual;
-  return { month, when, planned, actual, pending, forecast, everyday, remainingToday: received.remaining, items: { income: pendingIncome, bills: pendingBills, goals: pendingGoals } };
+  return {
+    month, when, planned, actual, pending, forecast, everyday, remainingToday: received.remaining,
+    gaps: pendingDirect.filter((b) => b.gap > 0),
+    items: { income: pendingIncome, bills: pendingBills, direct: pendingDirect, unpaid, goals: pendingGoals },
+  };
 }
 
 /** Expected payments whose date has passed without being confirmed. */

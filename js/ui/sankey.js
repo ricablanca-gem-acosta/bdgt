@@ -5,8 +5,8 @@ import { formatMoney } from '../core/money.js';
 import { frameFor, layoutFlow } from '../core/flow-layout.js';
 import { h, icon, svg } from './dom.js';
 
-const COLOURS = { income: 'income', deduction: 'deductions', returned: 'goals', shortfall: 'shortfall', pool: 'pool', spending: 'spending', category: 'spending', goal: 'goals', remaining: 'remaining' };
-const KEYS = [['income', 'Income'], ['deductions', 'Deductions'], ['spending', 'Spending'], ['goals', 'Goals'], ['remaining', 'Remaining'], ['shortfall', 'Shortfall']];
+const COLOURS = { income: 'income', deduction: 'deductions', returned: 'goals', shortfall: 'shortfall', pool: 'pool', direct: 'spending', spending: 'spending', category: 'spending', gap: 'gap', goal: 'goals', remaining: 'remaining' };
+const KEYS = [['income', 'Income'], ['deductions', 'Deductions'], ['spending', 'Spending'], ['goals', 'Goals'], ['remaining', 'Remaining'], ['shortfall', 'Shortfall'], ['gap', 'Not covered']];
 
 // A change elsewhere rebuilds the page. Holding the last height keeps the scroll position steady.
 let lastHeight = 0;
@@ -21,7 +21,7 @@ export function flowDiagram(flow, { label, selected, onSelect }) {
   let layout = null;
 
   function nodeLabel(node) {
-    const open = node.role === 'category' ? selected === node.id : null;
+    const open = node.entries ? selected === node.id : null;
     const spoken = [`${node.name}, ${formatMoney(node.amount)}`, node.share, ...(node.details.length ? node.details.map((d) => `${d.name} ${formatMoney(d.amount)}`) : [node.note])].filter(Boolean).join('. ');
     return h('button', {
       type: 'button', class: `sankey-label as-${node.role}`, fk: `flow-${node.id}`, 'aria-label': spoken,
@@ -32,7 +32,7 @@ export function flowDiagram(flow, { label, selected, onSelect }) {
       onpointerleave: (e) => e.pointerType === 'mouse' && hide(),
       onclick: () => (open === null ? showNode(node) : onSelect(node)),
     },
-      h('span', { class: 'sankey-name' }, node.role === 'shortfall' && icon('alert', 'icon small'), node.name),
+      h('span', { class: 'sankey-name' }, ['shortfall', 'gap'].includes(node.role) && icon('alert', 'icon small'), node.name),
       h('span', { class: 'sankey-amount' }, formatMoney(node.amount)),
       node.note && h('span', { class: 'sankey-note' }, node.note));
   }
@@ -116,7 +116,11 @@ export function flowDiagram(flow, { label, selected, onSelect }) {
   }).observe(plot);
 
   const used = new Set(flow.nodes.map((n) => COLOURS[n.role]));
+  // Both kinds of missing money are drawn the same way, so they share a key.
+  const keys = KEYS.filter(([key]) => used.has(key));
+  const missing = keys.filter(([key]) => ['shortfall', 'gap'].includes(key));
+  if (missing.length > 1) keys.splice(-2, 2, ['shortfall', missing.map(([, name]) => name).join(', ').replace(', N', ', n')]);
   return h('figure', { class: 'sankey' },
-    h('figcaption', { class: 'legend' }, KEYS.filter(([key]) => used.has(key)).map(([key, name]) => h('span', {}, h('span', { class: `key block flow-${key}` }), name))),
+    h('figcaption', { class: 'legend' }, keys.map(([key, name]) => h('span', {}, h('span', { class: `key block flow-${key}` }), name))),
     plot);
 }

@@ -1,12 +1,12 @@
 // The shape of BDGT's data, plus the read-only lookups every calculation starts from.
 // Totals, balances and "paid" states are never stored: they are derived from transactions.
 
-import { addDays, addMonths, diffDays, monthEnd, monthOf, monthStart } from './dates.js';
+import { addDays, addMonths, diffDays, maxDate, minDate, monthEnd, monthOf, monthStart } from './dates.js';
 import { scheduleDates } from './schedule.js';
 import { estimateDeductions } from './payroll.js';
 
 export const APP = 'BDGT';
-export const DATA_VERSION = 1;
+export const DATA_VERSION = 2; // 2 added a funding choice to bills and expenses
 export const FAR_PAST = '1900-01-01';
 export const UNPLANNED = '*'; // plan key for spending in categories that have no plan of their own
 
@@ -60,10 +60,11 @@ export function seal(state) {
 
 export function indexOf(state) {
   if (cache.has(state)) return cache.get(state);
-  const index = { txByOccurrence: new Map(), txByMonth: new Map(), recordsByOwner: new Map(), txById: new Map() };
+  const index = { txByOccurrence: new Map(), txByMonth: new Map(), recordsByOwner: new Map(), txById: new Map(), txByReceipt: new Map(), memo: new Map() };
   for (const tx of state.transactions) {
     index.txById.set(tx.id, tx);
     if (tx.occurrenceId) index.txByOccurrence.set(tx.occurrenceId, tx);
+    if (tx.receiptId) index.txByReceipt.set(tx.receiptId, [...(index.txByReceipt.get(tx.receiptId) ?? []), tx]);
     const month = monthOf(tx.date);
     if (!index.txByMonth.has(month)) index.txByMonth.set(month, []);
     index.txByMonth.get(month).push(tx);
@@ -74,6 +75,25 @@ export function indexOf(state) {
   }
   if (sealed.has(state)) cache.set(state, index);
   return index;
+}
+
+/** Older data had no funding choice, so everything in it was paid from the shared budget. */
+export function upgradeState(state) {
+  if (state?.version !== 1) return state;
+  const next = clone(state);
+  next.version = DATA_VERSION;
+  const list = (items) => (Array.isArray(items) ? items.filter((item) => item !== null && typeof item === 'object') : []);
+  for (const tx of list(next.transactions)) if (tx.kind === 'expense') tx.receiptId = null;
+  for (const bill of list(next.bills)) for (const segment of list(bill.segments)) segment.funding = null;
+  for (const record of list(Object.values(next.occurrences ?? {}))) record.payday = null;
+  return next;
+}
+
+/** Keep a derived result for as long as a finished state lives. Drafts are always worked out afresh. */
+export function remember(state, key, make) {
+  const { memo } = indexOf(state);
+  if (!memo.has(key)) memo.set(key, make());
+  return memo.get(key);
 }
 
 export const inMonth = (state, month) => indexOf(state).txByMonth.get(month) ?? [];
@@ -97,14 +117,24 @@ function segmentFor(owner, date) {
   return owner.segments.filter((s) => s.from <= date).at(-1) ?? null;
 }
 
+/** "Every payment" has no dates of its own: it follows the paydays of the income that funds it. */
+const followsPay = (segment) => segment.schedule.freq === 'payday';
+export const followedSources = (owner) => [...new Set(owner.segments.filter(followsPay).map((s) => s.funding.sourceId))];
+function payDates(state, { schedule, funding }, from, to) {
+  const source = byId(state.incomeSources, funding.sourceId);
+  const low = maxDate(from, schedule.start);
+  const high = schedule.end ? minDate(to, schedule.end) : to;
+  return source && low <= high ? originalDates(state, source, low, high) : [];
+}
+
 /** Original dates an owner's schedule produces in a window, honouring earlier versions of it. */
-export function originalDates(owner, from, to) {
+export function originalDates(state, owner, from, to) {
   const dates = [];
   owner.segments.forEach((segment, i) => {
     const next = owner.segments[i + 1];
     const low = from > segment.from ? from : segment.from;
     const high = next && addDays(next.from, -1) < to ? addDays(next.from, -1) : to;
-    if (low <= high) dates.push(...scheduleDates(segment.schedule, low, high));
+    if (low <= high) dates.push(...(followsPay(segment) ? payDates(state, segment, low, high) : scheduleDates(segment.schedule, low, high)));
   });
   return dates;
 }
@@ -117,6 +147,14 @@ function buildOccurrence(state, owner, original) {
   if (!segment) return null;
   const status = tx ? 'done' : record?.skipped ? 'skipped' : 'pending';
   if (status === 'pending' && isPausedOn(owner, original)) return null;
+  let usual = original;
+  if (followsPay(segment)) {
+    const payday = findOccurrence(state, occurrenceId(segment.funding.sourceId, original));
+    // While the income is paused there are no payments to take it from. A skipped payment is
+    // different: the bill stays open and is flagged.
+    if (status === 'pending' && !payday && !record?.payday) return null;
+    usual = payday?.date ?? original;
+  }
   return {
     id,
     owner,
@@ -124,18 +162,20 @@ function buildOccurrence(state, owner, original) {
     segment,
     status,
     tx,
-    date: record?.date ?? original,
+    usual,
+    date: record?.date ?? usual,
     amount: record?.amount ?? segment.amount,
-    changed: record?.date != null || record?.amount != null,
+    changed: record?.date != null || record?.amount != null || record?.payday != null,
   };
 }
 
 /** Occurrences whose due date (after any one-off move) falls inside [from, to]. */
 export function occurrencesOf(state, owner, from, to) {
-  const originals = new Set(originalDates(owner, from, to));
-  for (const record of indexOf(state).recordsByOwner.get(owner.id) ?? []) {
+  const originals = new Set(originalDates(state, owner, from, to));
+  const moved = [owner.id, ...followedSources(owner)].flatMap((id) => indexOf(state).recordsByOwner.get(id) ?? []);
+  for (const record of moved) {
     if (record.date != null && record.date >= from && record.date <= to) {
-      if (originalDates(owner, record.original, record.original).length) originals.add(record.original);
+      if (originalDates(state, owner, record.original, record.original).length) originals.add(record.original);
     }
   }
   return [...originals]
@@ -148,7 +188,7 @@ export function findOccurrence(state, id) {
   const owner = findOwner(state, ownerIdOf(id));
   if (!owner) return null;
   const original = originalDateOf(id);
-  if (!originalDates(owner, original, original).length) return null;
+  if (!originalDates(state, owner, original, original).length) return null;
   return buildOccurrence(state, owner, original);
 }
 
@@ -157,8 +197,10 @@ export const firstDate = (owner) => owner.segments[0].schedule.start;
 /** The last original date already paid, received or skipped. History up to here is locked. */
 export function lastResolvedDate(state, ownerId) {
   let last = null;
+  // Bills that follow a source's paydays hold those paydays in place too.
+  const owners = new Set([ownerId, ...state.bills.filter((b) => followedSources(b).includes(ownerId)).map((b) => b.id)]);
   const consider = (id) => {
-    if (ownerIdOf(id) === ownerId && (last === null || originalDateOf(id) > last)) last = originalDateOf(id);
+    if (owners.has(ownerIdOf(id)) && (last === null || originalDateOf(id) > last)) last = originalDateOf(id);
   };
   for (const tx of state.transactions) if (tx.occurrenceId) consider(tx.occurrenceId);
   for (const record of Object.values(state.occurrences)) if (record.skipped) consider(occurrenceId(record.ownerId, record.original));

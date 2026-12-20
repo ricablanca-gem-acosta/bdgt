@@ -10,7 +10,8 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const n1 = (value) => Math.round(value * 100) / 100;
 const sizeOf = (node) => node.size ?? node.amount;
 const inflows = ['income', 'returned', 'shortfall'];
-const exits = ['category', 'goal', 'remaining'];
+const exits = ['category', 'gap', 'goal', 'remaining'];
+const isDirect = (link) => link.role === 'direct';
 
 /** Label widths and sides depend only on the width, so they can be set before measuring heights. */
 export function frameFor(width) {
@@ -64,12 +65,16 @@ function layWide(nodes, links, { x }, heightOf) {
   // Deductions leave first, so they sit above the pool where no other band passes.
   const deductionsEnd = stack(of('deduction'), 1, 0, beside(1, 'right'));
   const captions = Math.max(...of('pool', 'spending').map(heightOf)) + 6;
-  const top = (deductionsEnd ? deductionsEnd + 18 : 0) + captions;
+  const under = deductionsEnd ? deductionsEnd + 18 : 0;
+  // Direct expenses pass between the deductions and the pool, straight to the last column.
+  const directs = links.filter(isDirect);
+  const directSize = sum(directs, (l) => l.amount) * scale;
+  const top = under + (directs.length ? directSize + 10 : 0) + captions;
   const [pool] = of('pool');
   put(pool, 1, top, above(1)(pool));
   const poolEnd = top + sizeOf(pool) * scale;
   for (const spending of of('spending')) put(spending, 2, top, above(2)(spending));
-  const exitsEnd = stack(of(...exits), 3, top, beside(3, 'right'));
+  const exitsEnd = stack(of(...exits), 3, directs.length ? under : top, beside(3, 'right'));
   const incomeHeight = stack(of(...inflows), 0, 0, beside(0, 'left'));
   const incomeTop = Math.max(0, (poolEnd - incomeHeight) / 2);
   stack(of(...inflows), 0, incomeTop, beside(0, 'left'));
@@ -79,6 +84,7 @@ function layWide(nodes, links, { x }, heightOf) {
   const arrive = new Map();
   const next = (ends, id, size) => { const y = ends.get(id) ?? placed.get(id).y; ends.set(id, y + size); return y; };
   let passed = top + sum(of('spending'), sizeOf) * scale;
+  let passAt = under;
   const bands = links.map((link) => {
     const size = link.amount * scale;
     const from = placed.get(link.from);
@@ -86,7 +92,10 @@ function layWide(nodes, links, { x }, heightOf) {
     const y0 = next(left, link.from, size);
     const y1 = next(arrive, link.to, size);
     const points = [[from.x + BAR, y0], [to.x, y1]];
-    if (link.from === 'pool' && link.to !== 'spending') {
+    if (isDirect(link)) {
+      points.splice(1, 0, [x[1], passAt], [x[2] + BAR, passAt]);
+      passAt += size;
+    } else if (link.from === 'pool' && link.to !== 'spending') {
       // Pass below the spending node on the way to the last column.
       const middle = Math.max(passed + 10, y0 + (y1 - y0) * 0.5);
       passed = middle + size;
@@ -126,7 +135,11 @@ function tallFrame(width) {
 function layTall(nodes, links, { trunk, stub, label }, heightOf) {
   const of = (...roles) => nodes.filter((n) => roles.includes(n.role));
   const [pool] = of('pool');
-  const scale = trunk / Math.max(sum(of('income'), sizeOf), sizeOf(pool));
+  const directs = links.filter(isDirect);
+  // Direct expenses run down beside the pool. Without any, that space is free to reuse.
+  const passing = sum(directs, (l) => l.amount);
+  const kept = passing ? sizeOf(pool) + passing : sum(of('income'), (n) => n.net);
+  const scale = trunk / Math.max(kept + sum(of('deduction'), sizeOf), sizeOf(pool));
   const placed = new Map();
   let y = 0;
   const row = (node) => {
@@ -145,18 +158,21 @@ function layTall(nodes, links, { trunk, stub, label }, heightOf) {
     group.forEach(row);
     if (group.length) y += GROUP_GAP - ROW_GAP;
   }
-  const saved = sum(of('goal', 'remaining'), sizeOf) * scale;
+  const saved = sum(of('gap', 'goal', 'remaining'), sizeOf) * scale;
   bar(pool, 0);
   of('spending').forEach((node) => bar(node, saved));
   y += GROUP_GAP - ROW_GAP;
-  of('category', 'goal', 'remaining').forEach(row);
+  of(...exits).forEach(row);
 
-  // Lanes across the trunk. Take-home is on the left; deductions are on the right, first one
+  // Lanes across the trunk. Money for the pool is on the left, then direct expenses; deductions are on the right, first one
   // outermost, so each can peel off without crossing the ones that leave later.
   const incoming = new Map();
   let lane = 0;
   for (const link of links.filter((l) => l.to === 'pool')) { incoming.set(link, lane); lane += link.amount * scale; }
-  lane = sum(of('income'), (n) => n.net) * scale;
+  // Like the rest, the first direct expense is outermost, because it leaves first.
+  lane = kept * scale;
+  for (const link of directs) { lane -= link.amount * scale; incoming.set(link, lane); }
+  lane = kept * scale;
   for (const node of of('deduction').reverse()) {
     for (const link of links.filter((l) => l.to === node.id)) { incoming.set(link, lane); lane += link.amount * scale; }
   }
@@ -178,7 +194,7 @@ function layTall(nodes, links, { trunk, stub, label }, heightOf) {
     return spots;
   };
   const enters = meet([...incoming.keys()], incoming, 1);
-  const leaves = meet([...links.filter((l) => placed.get(l.to).node.role === 'deduction'), ...exitLinks], new Map([...incoming, ...outgoing]), -1);
+  const leaves = meet([...links.filter((l) => placed.get(l.to).node.role === 'deduction'), ...directs, ...exitLinks], new Map([...incoming, ...outgoing]), -1);
 
   const poolBar = placed.get('pool');
   const spendingBar = placed.get('spending');

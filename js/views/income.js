@@ -1,13 +1,15 @@
 import { formatDate, formatMonth, monthOf } from '../core/dates.js';
-import { formatMoney } from '../core/money.js';
+import { formatMoney, sum } from '../core/money.js';
 import { INCOME_TYPES, accountName, estimateIncome, inMonth, incomeInMonth, labelOf, nextOccurrences } from '../core/model.js';
 import { awaitingConfirmation, monthSummary } from '../core/budget.js';
 import { isPaused } from '../core/actions.js';
 import { describeSchedule } from '../core/schedule.js';
 import { ITEMS, RULES, VERIFIED_ON } from '../core/payroll.js';
 import { h, icon } from '../ui/dom.js';
-import { changeOne, confirmReceipt, editReceipt, setSkipped } from '../ui/forms.js';
-import { breakdown, incomeForm } from '../ui/setup.js';
+import { EVERY, FUNDING_RULES, billsFundedBy, directItems, paidFrom, suggestDirect } from '../core/funding.js';
+import { addExpense, changeOne, confirmReceipt, editReceipt, setSkipped } from '../ui/forms.js';
+import { billForm, breakdown, incomeForm } from '../ui/setup.js';
+import { linkExisting } from '../ui/funding.js';
 import { button, card, disclosure, empty, money, monthSwitcher, pageHead, statusChip, tag } from '../ui/parts.js';
 
 export function income(ctx) {
@@ -16,13 +18,13 @@ export function income(ctx) {
   const byLabel = (a, b) => a.label.localeCompare(b.label);
   const sources = state.incomeSources.filter((x) => !x.archived).sort(byLabel);
   const late = awaitingConfirmation(state, today).filter((o) => monthOf(o.date) < month && month === monthOf(today));
-  const expected = [...late, ...incomeInMonth(state, month).filter((o) => o.status !== 'done')];
+  const expected = [...late, ...incomeInMonth(state, month).filter((o) => o.status !== 'done')].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const receipts = inMonth(state, month).filter((tx) => tx.kind === 'income').sort((a, b) => (a.date < b.date ? 1 : -1));
 
   return [
     pageHead('Income', button('Add income', () => incomeForm(), { class: 'button primary', fk: 'add-income' })),
     card({ class: 'summary' }, monthSwitcher(ctx), flow(s)),
-    expected.length > 0 && card({ title: 'Expected payments' }, h('ul', { class: 'rows' }, expected.map((o) => expectedRow(o, today)))),
+    expected.length > 0 && card({ title: 'Expected payments' }, h('ul', { class: 'rows' }, expected.map((o) => expectedRow(state, o, today)))),
     receipts.length > 0 && card({ title: `Received in ${formatMonth(month)}` }, h('ul', { class: 'rows' }, receipts.map((tx) => receiptRow(state, tx)))),
     h('h2', { class: 'section-title' }, 'Income sources'),
     sources.length ? h('ul', { class: 'card-grid wide' }, sources.map((x) => sourceCard(ctx, x))) : empty('Add a salary, allowance or any other income. BDGT forecasts each payday and adds it to the household total once you confirm it arrived.'),
@@ -30,7 +32,7 @@ export function income(ctx) {
   ];
 }
 
-/** Gross → deductions → shared net → commitments → what is left. */
+/** Gross → take-home → shared budget → what is left, one step at a time. */
 function flow(s) {
   const row = (label, key, { sign = 1, kind = '', note } = {}) => h('tr', { class: kind },
     h('th', { scope: 'row' }, label, note && h('span', { class: 'row-sub' }, note)),
@@ -40,25 +42,32 @@ function flow(s) {
     h('caption', { class: 'visually-hidden' }, `Household income and budget for ${formatMonth(s.month)}`),
     h('thead', {}, h('tr', {}, h('td'), h('th', { scope: 'col' }, 'Planned'), h('th', { scope: 'col' }, 'Actual'))),
     h('tbody', {},
-      row('Combined gross income', 'gross', { note: mixed ? 'where gross is known' : null }),
+      row('Gross income', 'gross', { note: mixed ? 'where known' : null }),
       row('Deductions', 'deductions', { sign: -1 }),
-      mixed && row('Income entered as take-home', 'netOnly'),
-      row('Shared net income', 'net', { kind: 'sum' }),
+      mixed && row('Take-home only', 'netOnly'),
+      row('Take-home pay', 'net', { kind: 'sum' }),
+      row('Direct expenses', 'direct', { sign: -1 }),
+      row('Shared budget', 'pool', { kind: 'sum' }),
       row('Bills', 'bills', { sign: -1 }),
-      row('Everyday expenses', 'everyday', { sign: -1 }),
-      row('Goal contributions', 'goals', { sign: -1 }),
-      row('Remaining budget', 'remaining', { kind: 'sum total' })));
+      row('Everyday', 'everyday', { sign: -1 }),
+      row('Goals', 'goals', { sign: -1 }),
+      s.planned.gap > 0 && row('Not covered by pay', 'gap', { sign: -1 }),
+      row('Remaining', 'remaining', { kind: 'sum total' })));
 }
 
-function expectedRow(o, today) {
+function expectedRow(state, o, today) {
   const e = estimateIncome(o);
+  const linked = o.status === 'pending' ? suggestDirect(directItems(state, o), e.net, e.lines) : [];
+  const direct = sum(linked.filter((item) => item.choice === 'pay'), (item) => item.amount);
   const late = o.date <= today && o.status === 'pending';
   return h('li', { class: 'bill-row' },
     h('div', { class: 'bill-main' },
       h('p', { class: 'row-title' }, o.owner.label),
       h('p', { class: 'row-sub' },
         o.status === 'skipped' ? statusChip('skipped') : late ? statusChip('today', 'Confirm receipt') : statusChip('upcoming', 'Expected'),
-        h('span', {}, formatDate(o.date)))),
+        h('span', {}, formatDate(o.date))),
+      direct > 0 && h('p', { class: 'row-sub' }, `${formatMoney(direct)} paid directly, ${formatMoney(e.net - direct)} to the shared budget`),
+      linked.filter((item) => item.gap > 0).map((item) => h('p', { class: 'row-sub gap' }, icon('alert', 'icon small'), h('span', {}, `${formatMoney(item.gap)} short for ${item.o.owner.name}`)))),
     h('div', { class: 'bill-side' },
       h('p', { class: 'bill-amount' }, money(e.net), h('span', { class: 'about' }, ' take-home')),
       h('div', { class: 'bill-actions' }, o.status === 'skipped'
@@ -70,10 +79,11 @@ function expectedRow(o, today) {
         ])));
 }
 
+const paidDirectly = (state, tx) => sum(paidFrom(state, tx), (e) => e.amount);
 const receiptRow = (state, tx) => h('li', {}, h('button', { type: 'button', class: 'row', fk: `tx-${tx.id}`, onclick: () => editReceipt(tx) },
   h('span', { class: 'row-main' },
     h('span', { class: 'row-title' }, tx.label),
-    h('span', { class: 'row-sub' }, [formatDate(tx.date), tx.gross === null ? 'Take-home only' : `${formatMoney(tx.gross)} gross, ${formatMoney(tx.gross - tx.net)} deducted`, tx.accountId && accountName(state, tx.accountId)].filter(Boolean).join(' · '))),
+    h('span', { class: 'row-sub' }, [formatDate(tx.date), tx.gross === null ? 'Take-home only' : `${formatMoney(tx.gross)} gross, ${formatMoney(tx.gross - tx.net)} deducted`, paidDirectly(state, tx) > 0 && `${formatMoney(paidDirectly(state, tx))} paid directly, ${formatMoney(tx.net - paidDirectly(state, tx))} shared`, tx.accountId && accountName(state, tx.accountId)].filter(Boolean).join(' · '))),
   money(tx.net)));
 
 function sourceCard({ state, today }, source) {
@@ -86,8 +96,31 @@ function sourceCard({ state, today }, source) {
     h('p', { class: 'row-sub' }, describeSchedule(segment.schedule)),
     breakdown({ ...segment, amount: next?.amount ?? segment.amount }, shown.date, next ? `Estimate for ${formatDate(next.date)}` : null, shown.original),
     source.notes && h('p', { class: 'row-sub' }, source.notes),
+    directList(state, source, today),
     h('div', { class: 'button-row' }, button('Edit', () => incomeForm(source), { class: 'button small', fk: `edit-${source.id}`, 'aria-label': `Edit ${source.label}` })));
 }
+
+/** The expenses this income pays before anything is shared. */
+function directList(state, source, today) {
+  const bills = billsFundedBy(state, source.id).filter((b) => !b.archived).sort((a, b) => a.name.localeCompare(b.name));
+  const short = new Set(openBillGaps(state, today));
+  return h('div', { class: 'group' },
+    h('h4', {}, 'Paid directly from this income'),
+    bills.length > 0
+      ? h('ul', { class: 'rows' }, bills.map((b) => {
+        const segment = nextOccurrences(state, b, today)[0]?.segment ?? b.segments.at(-1);
+        const rule = segment.funding?.sourceId === source.id ? segment.funding.rule : null;
+        const when = rule === EVERY ? 'Every payment' : `${describeSchedule(segment.schedule)}. ${rule ? FUNDING_RULES.find(([key]) => key === rule)[1] : 'One time only'}`;
+        return h('li', {}, h('button', { type: 'button', class: 'row', fk: `direct-${source.id}-${b.id}`, onclick: () => billForm(b) },
+          h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, b.name, short.has(b.id) && tag('Not covered', 'overdue')), h('span', { class: 'row-sub' }, when)), money(segment.amount)));
+      }))
+      : h('p', { class: 'hint' }, 'Nothing yet. All of it joins the shared budget.'),
+    h('div', { class: 'button-row' },
+      button('Add expense', () => addExpense(undefined, { sourceId: source.id }), { class: 'button small', fk: `direct-expense-${source.id}`, 'aria-label': `Add an expense paid from ${source.label}` }),
+      button('Add bill', () => billForm(null, { sourceId: source.id }), { class: 'button small', fk: `direct-bill-${source.id}`, 'aria-label': `Add a bill paid from ${source.label}` }),
+      button('Link existing', () => linkExisting(source), { class: 'button small', fk: `direct-link-${source.id}`, 'aria-label': `Link an existing bill or expense to ${source.label}` })));
+}
+const openBillGaps = (state, today) => monthSummary(state, monthOf(today), today).gaps.map((b) => b.o.owner.id);
 
 const rulesPanel = () => disclosure('rules', 'How payroll estimates work',
   h('div', { class: 'card' },

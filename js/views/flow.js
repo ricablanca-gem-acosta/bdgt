@@ -14,7 +14,7 @@ export function flow(ctx) {
   const { state, month, today, render } = ctx;
   const data = moneyFlow(state, month, today, view);
   const set = (change) => { view = { ...view, ...change }; render(); };
-  const entries = data.nodes.find((n) => n.id === view.category);
+  const entries = data.nodes.find((n) => n.id === view.category && n.entries);
 
   return [
     pageHead('Money Flow'),
@@ -52,9 +52,11 @@ const nothing = ({ month, projected, when }, showProjected) => (projected || whe
 
 function figures({ totals: t }) {
   const item = (name, amount, note) => h('div', {}, h('dt', {}, name), h('dd', {}, money(amount)), note && h('dd', { class: 'row-sub' }, note));
-  return h('dl', { class: 'flow-figures' },
+  return h('dl', { class: `flow-figures ${t.direct > 0 ? 'six' : ''}` },
     item('Net income', t.net),
-    item('Spending', t.spending),
+    t.direct > 0 && item('Paid directly', t.direct),
+    t.direct > 0 && item('Shared budget', t.pool),
+    item('Spending', t.spending, t.gap > 0 && tag(`${formatMoney(t.gap)} not covered`, 'overdue')),
     item('Goals', t.goals, t.returned > 0 && `${formatMoney(t.contributed)} in, ${formatMoney(t.returned)} back`),
     item('Remaining', t.remaining, t.shortfall > 0 && tag('Shortfall', 'overdue')));
 }
@@ -93,8 +95,12 @@ function tableCard(data) {
       h('thead', {}, h('tr', {}, ['Item', 'Amount and share'].map((name) => h('th', { scope: 'col' }, name)))),
       group('Income', of('income').flatMap(withDetails)),
       group('Payroll deductions', [...of('deduction').map((n) => row(n.name, n.amount, n.share)), ...(t.deductions > 0 ? [row('Total deductions', t.deductions, '', 'sum')] : [])]),
-      group('Shared budget', [row('Shared net income', t.net, ''), ...of('returned').map((n) => row(n.name, n.amount, n.share))]),
-      group('Spending', [...of('category').flatMap(withDetails), ...of('spending').map((n) => row('Total spending', n.amount, n.share, 'sum'))]),
+      group('Paid directly from income', [
+        ...data.links.filter((l) => l.role === 'direct').map((l) => row(l.name, l.amount, l.share)),
+        ...(t.direct > 0 ? [row('Total paid directly', t.direct, '', 'sum')] : []),
+      ]),
+      group('Shared budget', [row('Take-home pay', t.net, ''), ...(t.direct > 0 ? [row('Paid directly', 0 - t.direct, ''), row('Entering the shared budget', t.pool, of('pool')[0].share, 'sum')] : []), ...of('returned').map((n) => row(n.name, n.amount, n.share))]),
+      group('Spending', [...of('category', 'gap').flatMap(withDetails), ...(t.spending > 0 ? [row('Total spending', t.spending, '', 'sum')] : [])]),
       group('Goals', of('goal').flatMap(withDetails)),
       group(t.shortfall ? 'Shortfall' : 'Remaining', [row('Remaining', t.remaining, t.shortfall ? '' : of('remaining')[0]?.share ?? '', 'sum'), ...of('shortfall').map((n) => row('Gap to cover', n.amount, n.share))])),
     data.mixed && h('p', { class: 'hint' }, 'Some income was recorded as take-home pay. It counts as it is, because its deductions are not known.'),
