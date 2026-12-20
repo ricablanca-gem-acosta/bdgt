@@ -66,6 +66,13 @@ export function formatPercent(basisPoints) {
   return `${(basisPoints / 100).toFixed(2).replace(/\.?0+$/, '')}%`;
 }
 
+/** An amount as a percentage of a total, to one decimal. Empty when there is no total to compare with. */
+export function formatShare(part, total) {
+  if (total <= 0) return '';
+  const tenths = mulDiv(part, 1000, total);
+  return tenths === 0 && part > 0 ? 'under 0.1%' : `${tenths / 10}%`;
+}
+
 /** Split an amount into equal shares; leftover centavos go to the last share. */
 export function shareOf(total, count, index) {
   const base = Math.trunc(total / count);

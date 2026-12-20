@@ -1,6 +1,7 @@
 import { runAll } from './harness.js';
 import './core.test.js';
 import './household.test.js';
+import './flow.test.js';
 import './portability.test.js';
 
 const out = (line) => (typeof print === 'function' && typeof document === 'undefined' ? print(line) : console.log(line));

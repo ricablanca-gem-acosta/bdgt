@@ -163,6 +163,14 @@ export function estimateDeductions({ segment, gross = segment.amount, date, orig
     estimated: false,
     detail: d.kind === 'percent' ? `${d.value / 100}% of gross` : 'Fixed amount',
   }));
-  const lines = [...preset.lines, ...custom];
-  return { gross, lines, gaps: preset.gaps, net: gross - lines.reduce((total, line) => total + line.amount, 0) };
+  // A payday cannot have more taken out than it pays, so the lines stop at what is left.
+  let net = gross;
+  const lines = [...preset.lines, ...custom].map((line) => {
+    const amount = Math.min(line.amount, net);
+    net -= amount;
+    return { ...line, amount };
+  });
+  const asked = [...preset.lines, ...custom].reduce((total, line) => total + line.amount, 0);
+  const gaps = gross > 0 && asked > gross ? [...preset.gaps, 'These deductions add up to more than the payment, so the estimate stops at its gross amount.'] : preset.gaps;
+  return { gross, lines, gaps, net };
 }

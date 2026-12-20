@@ -1,6 +1,33 @@
-# bdgt
+# BDGT
 
-A minimal static website, ready to publish with GitHub Pages.
+A household budgeting app that runs entirely in the browser. It answers four questions: what can we spend this month, which bills still need attention, what changes if our income or plans change, and where this month's money came from and went.
+
+It is a static site: plain HTML, CSS and JavaScript modules, with no build step, dependencies, server or sign-in.
+
+## Your data
+
+- Everything is saved in this browser's `localStorage`, on this device. Nothing is uploaded, and the page's security policy blocks network requests.
+- Clearing browser data erases it, and other browsers or devices cannot see it. Use **Settings → Export JSON** for backups.
+- The backup is plain text. Keep it somewhere private.
+- On `https://<user>.github.io/<repository>/`, every project site of the same GitHub user shares one browser storage area. Only publish BDGT next to sites you trust, or give it its own domain.
+
+## Run it locally
+
+Browsers do not load JavaScript modules from `file://`, so use a local web server:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open <http://localhost:8000/>.
+
+## Test it
+
+```bash
+sh tests/run.sh
+```
+
+This uses Node.js if it is installed, and otherwise the JavaScript engine that ships with macOS. You can also open `/tests/` through the local server. The tests use made-up data and never touch a saved budget.
 
 ## Publish
 
@@ -9,4 +36,58 @@ A minimal static website, ready to publish with GitHub Pages.
 3. Select the `main` branch and `/ (root)` folder, then click **Save**.
 4. Wait for the Pages build to finish. The published URL will appear on the Pages settings screen.
 
-Edit `index.html` to change the page. Push changes to `main` to publish updates.
+Push changes to `main` to publish updates. All links are relative and views live in the URL hash (`#/bills`), so the app works under a repository path and every view can be refreshed.
+
+## How the figures work
+
+| Figure | Meaning |
+| --- | --- |
+| Remaining today | Net income received this month, less spending and goal contributions so far |
+| Projected month-end | The same, plus everything still expected this month |
+
+- Money is stored as whole centavos. Dates are calendar dates, without time zones.
+- Each scheduled item counts once: the estimate while it is pending, the real amount in the month it was paid.
+- Overdue bills from earlier months are carried into the current projection. Expected income from earlier months is not, until you confirm it arrived.
+- Paying a credit card is a transfer. The purchases were already counted as spending, so a balance owed from before you started using BDGT is never counted as spending.
+- A category limit only warns. It covers all spending in the category, including bills.
+- Simulator scenarios never change real data. There is no "apply" action.
+
+## Money Flow
+
+**Money Flow** draws the selected month as bands, all on one scale: twice the money is twice the width. Open it from the menu or with **View money flow** on Home.
+
+- It rearranges the same monthly figures Home uses, so the totals always match. **Projected** adds what is still expected, including the unspent part of everyday plans.
+- Income starts as one combined band. Individual sources appear only after you turn them on, and the switch goes back off when you leave the view.
+- Income recorded only as take-home pay counts as it is. When it is mixed with gross pay, the starting total is called "combined income", because BDGT never guesses a gross amount.
+- Each percentage names what it is a share of, such as "30% of spending".
+- Bands thinner than one pixel get a hairline so they stay visible. The table under the diagram lists every amount.
+
+## Philippine payroll preset
+
+The preset estimates employee deductions on a gross salary. Every line can be switched off or overridden. The rules are in [`js/core/payroll.js`](js/core/payroll.js) and were checked against these publications on December 20, 2026.
+
+| Deduction | Rule used | In effect from | Source |
+| --- | --- | --- | --- |
+| SSS | 5% of the monthly salary credit, ₱5,000 to ₱35,000 | January 2025 | [Circular 2024-006](https://www.sss.gov.ph/wp-content/uploads/2024/12/CI-2024-006-Publication.pdf), [contribution table](https://www.sss.gov.ph/sss-contribution-table/) |
+| PhilHealth | Half of 5% of basic pay, ₱10,000 floor and ₱100,000 ceiling | January 2024 | [Circular 2020-0005](https://www.philhealth.gov.ph/circulars/2020/circ2020-0005.pdf), [Advisory 2025-0002](https://www.philhealth.gov.ph/advisories/2025/PA2025-0002.pdf), [Advisory 2026-0042](https://www.philhealth.gov.ph/advisories/2026/PA2026-0042.pdf) |
+| Pag-IBIG | 2% of pay up to ₱10,000 (1% if pay is ₱1,500 or less) | February 2024 | Circular 460, as quoted in [DBM Circular Letter 2024-2](https://www.dbm.gov.ph/wp-content/uploads/Issuances/2024/Circular-Letter/CIRCULAR-LETTER-NO-2024-2-DATED-FEBRUARY-01-2024.pdf) |
+| Withholding tax | Weekly, semi-monthly and monthly tables, after the contributions above | January 2023 | [RR 11-2018](https://bir-cdn.bir.gov.ph/local/pdf/RR%20No.%2011-2018.pdf), [Annex E](https://bir-cdn.bir.gov.ph/local/pdf/Annex%20E%20RR%2011-2018.pdf) |
+
+Monthly contributions are split across the paydays in a month, or taken on one of them if you choose. When no verified rule covers a payment, such as withholding tax on pay every two weeks or a payday before a rule took effect, the app says so and accepts your own figures.
+
+Not covered: year-end tax adjustment, the 13th-month exemption, supplementary pay, GSIS, and employer shares. These are estimates, so check them against a payslip. To update a rule, add a dated version to `payroll.js` and extend the tests. Confirmed receipts keep the amounts they were saved with.
+
+## Limits
+
+- Reminders appear only while BDGT is open. It does not send notifications.
+- There is no offline mode: the page needs a connection to load, even though the data is local.
+- Philippine pesos only.
+
+## Code map
+
+| Path | Contents |
+| --- | --- |
+| `js/core/` | Money, dates, schedules, payroll, budget, money flow and its geometry, simulator, backups and storage. No page code. |
+| `js/ui/` | Form, chart, diagram and layout helpers |
+| `js/views/` | One file per view |
+| `tests/` | Tests for `js/core/` |

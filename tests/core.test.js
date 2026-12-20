@@ -1,4 +1,4 @@
-import { describe, equal, ok, test, throws } from './harness.js';
+import { describe, equal, ok, test } from './harness.js';
 import { amountToInput, formatMoney, formatPercent, mulDiv, parseAmount, parsePercent, percentOf, shareOf } from '../js/core/money.js';
 import { addDays, addMonths, diffMonths, isDate, monthEnd, timeUntil, todayKey, weekday } from '../js/core/dates.js';
 import { describeSchedule, patternDates, scheduleDates, scheduleProblem } from '../js/core/schedule.js';

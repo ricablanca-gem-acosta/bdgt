@@ -1,1 +1,0 @@
-{ "version": "0.0.1", "configurations": [ { "name": "bdgt-nocache", "runtimeExecutable": "python3", "runtimeArgs": ["/private/tmp/claude-501/s/796775900691/scratchpad/serve.py", "/private/tmp/claude-501/s/796775900691/scratchpad/site", "8766"], "port": 8766 } ] }

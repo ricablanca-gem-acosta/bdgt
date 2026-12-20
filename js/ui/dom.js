@@ -39,6 +39,7 @@ const ICONS = {
   income: 'M12 4v12M7 11l5 5 5-5M5 20h14',
   bills: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
   plan: 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4',
+  flow: 'M4 5c9 0 7 5 16 5M4 12h16M4 19c9 0 7-5 16-5',
   settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4',
   prev: 'M15 5l-7 7 7 7',
   next: 'M9 5l7 7-7 7',

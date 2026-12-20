@@ -56,7 +56,8 @@ function summaryCard(ctx, s) {
       part('Goals', s.actual.goals, s.planned.goals, p.goals, 'goals')),
     isCurrent && coming.length > 0 && h('p', { class: 'coming' }, 'Still to come: ', coming.map(([amount, label], i) => [i > 0 && ', ', money(amount, { plus: true }), ` ${label}`]), '.',
       p.cardPayments > 0 && ` Card payments of ${formatMoney(p.cardPayments)} are also due, for purchases already counted as spending.`),
-    isCurrent && waitingNote(ctx));
+    isCurrent && waitingNote(ctx),
+    h('a', { class: 'link flow-link', href: '#/flow', fk: 'view-flow' }, icon('flow', 'icon small'), 'View money flow'));
 }
 
 function waitingNote({ state, today, month }) {

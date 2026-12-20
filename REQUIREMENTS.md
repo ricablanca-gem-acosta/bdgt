@@ -2,11 +2,12 @@
 
 ## Purpose
 
-Build on the existing BDGT website to help a household answer three questions quickly.
+Build on the existing BDGT website to help a household answer four questions quickly.
 
 1. What can we spend this month?
 2. Which bills are coming up, and which still need attention?
 3. If our income, expenses or savings plans change, how much will we have left each month?
+4. Where did this month's money come from, and where did it go?
 
 Make recording an expense the fastest action in the app. Treat income as a shared household resource. Account balances can be approximate, but every transaction must affect the budget exactly once.
 
@@ -29,7 +30,7 @@ Home opens on the current month. Keep the category list easy to reach even when 
 | Add an expense | Tap a category, enter the amount and save. On wider screens the list can use a grid. |
 | Recent expenses | Review and edit recent entries or open the full Activity list. |
 
-Keep **Home**, **Activity**, **Accounts**, **Simulator** and **Goals** easy to reach. Provide separate **Income**, **Bills** and **Settings** views through secondary navigation. Link directly from the income summary and bill alerts to their respective views.
+Keep **Home**, **Activity**, **Accounts**, **Simulator** and **Goals** easy to reach. Provide separate **Income**, **Bills** and **Settings** views through secondary navigation. Link directly from the income summary and bill alerts to their respective views. Add a **View money flow** action to the monthly summary that opens the chart for the selected month.
 
 ### Quick expense entry
 
@@ -44,7 +45,7 @@ Keep **Home**, **Activity**, **Accounts**, **Simulator** and **Goals** easy to r
 
 Show the flow from **combined gross income → deductions → shared net income → bills, everyday expenses and goal contributions → remaining budget**. Use a compact breakdown that works on a phone. Show both planned and actual amounts for the selected month.
 
-Keep source names, amounts and individual deductions inside Income. Use neutral styling and user-defined or alphabetical ordering. Omit earner rankings, contribution percentages, proportional source graphics and links between earners and household spending.
+Show combined income on Home. Keep individual source details in Income and in the optional source breakdown in Money Flow. Use neutral styling and user-defined or alphabetical ordering. Never rank earners or attribute household expenses to an individual source.
 
 ### Income management
 
@@ -136,7 +137,25 @@ Open a separate Simulator view using the household plan as the baseline. Let use
 - Export a versioned JSON document containing preferences, categories, accounts, transactions, income sources, deduction settings, schedules, occurrence states, monthly plans, overrides, goals, contribution history and saved scenarios. Preserve stable IDs and links. Recompute derived totals on load.
 - Validate file structure, supported version, amounts, dates, IDs and references before replacing any data. Show a summary, offer a backup and require confirmation before overwriting existing data. Canceling or rejecting an invalid file must leave current data intact.
 
-## 9. Acceptance checks
+## 9. Money Flow
+
+Add a dedicated **Money Flow** view with an interactive Sankey diagram. Each band represents an amount of money. Use a common scale so a ₱10,000 band is twice as wide as a ₱5,000 band.
+
+### What the diagram shows
+
+- **Income sources.** Combine sources by default. A **Show individual income sources** toggle reveals each source's name and amount. Turning it off also hides source details in tooltips and the accessible table. Home stays combined.
+- **Payroll deductions.** Split known gross income into deductions by type and take-home pay. Send net-only receipts directly to the shared pool. Never invent gross amounts or deduct payroll items twice.
+- **Shared budget.** Merge all take-home income before splitting it by destination. End source colors at the pool so the diagram never suggests which earner paid a particular bill.
+- **Spending.** Show a branch for each expense category. Selecting a category reveals its individual expenses and recurring bills, with dates and amounts. Count each bill once, within its category.
+- **Goals and remainder.** Show contributions to each goal separately from spending. Show withdrawals as funds returned from goals. Route any surplus to **Remaining**. For a deficit, show the negative balance and a **Shortfall** band covering the gap. Exclude that band from income.
+
+### Controls and behavior
+
+- Allow month selection and switching between **Actual** and **Projected**. Start on Actual. Reuse the calculations in section 5 and update the chart when records change. Exclude account transfers, balance corrections and card repayments for purchases already counted.
+- Label bands with exact peso amounts. On hover, tap or keyboard focus, show the amount and percentage of the relevant total. Name the denominator, such as “₱6,000 · 30% of spending”. Omit percentages when the total is zero.
+- Use distinct, consistent colors for income, deductions, spending, goals and remaining funds. Lay out the chart left to right on wide screens and top to bottom on phones. Keep labels readable without relying on color or hover. Provide the same breakdown in an accessible table.
+
+## 10. Acceptance checks
 
 Use fictional fixtures. The deduction amounts below are test inputs, independent of statutory rates.
 
@@ -144,6 +163,8 @@ Use fictional fixtures. The deduction amounts below are test inputs, independent
 | --- | --- |
 | Quick entry | With no accounts, select Food, enter ₱125.50 and save. One expense appears today. Reloading preserves it. |
 | Pooled income | A ₱50,000 salary with ₱5,000 manual deductions plus a ₱10,000 net bonus gives ₱55,000 combined net. Home shows no contributor comparison. |
+| Money Flow breakdown | Using the pooled income example, show ₱55,000 net by default. Reveal the two sources and the ₱5,000 deduction. With ₱14,000 in rent, ₱6,000 in groceries and ₱5,000 saved toward a goal, show ₱30,000 remaining. Groceries represent 30% of spending. Hiding the sources leaves every total unchanged. |
+| Money Flow forecast | With ₱10,000 received, ₱8,000 spent and a ₱3,000 unpaid utility bill, Actual shows ₱2,000 remaining. Projected shows a ₱1,000 shortfall. Pay the bill and open Utilities. The payment appears once and both views show the same shortfall. |
 | Upcoming commitments | With ₱20,000 received, ₱5,000 spent, a ₱3,000 unpaid bill and ₱2,000 still planned for a goal, Home shows ₱15,000 remaining today and ₱10,000 projected at month-end. Paying the bill as estimated changes only the first figure to ₱12,000. |
 | Recurring reminders | A bill due on the 10th with three days' notice appears on the 7th, is due today on the 10th and overdue on the 11th. Skipping it leaves the next occurrence intact. |
 | Variable bill | Pay an estimated ₱3,200 bill for ₱3,050. The forecast improves by ₱150. One expense remains after a second tap and reload. Deleting it restores the reminder. |
@@ -155,4 +176,4 @@ Use fictional fixtures. The deduction amounts below are test inputs, independent
 | Backup and restore | Export and import into a fresh browser. Totals, links, paid states and saved scenarios match. Invalid JSON, an unsupported version and a canceled import leave existing data unchanged. |
 | Deployment | Test expense entry, bill payment and navigation on mobile, tablet and desktop under a GitHub Pages repository path. Refresh each view and check that controls and assets remain usable. |
 
-Before handoff, run the project's existing checks and add focused tests for money calculations, payroll rule boundaries, recurrence, duplicate prevention, simulation isolation and JSON round trips. Summarize changes, verification results, payroll sources and any remaining limitations.
+Before handoff, run the project's existing checks and add focused tests for money calculations, Money Flow totals, payroll rule boundaries, recurrence, duplicate prevention, simulation isolation and JSON round trips. Summarize changes, verification results, payroll sources and any remaining limitations.

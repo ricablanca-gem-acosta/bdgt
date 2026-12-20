@@ -189,6 +189,9 @@ export function monthSummary(state, month, today) {
     ? state.bills.flatMap((b) => unresolved(state, b, monthEnd(addMonths(month, -1))))
     : [];
   const pendingBills = open ? [...overdue, ...billsDue.filter((o) => o.status === 'pending')] : [];
+  const pendingGoals = open
+    ? state.goals.map((goal) => ({ goal, amount: when === 'future' ? goalPlan(goal) : goalForecast(state, goal, today, 1)[0].amount })).filter((g) => g.amount > 0)
+    : [];
   const pending = {
     income: sum(pendingIncome, (o) => estimateIncome(o).net),
     incomeCount: pendingIncome.length,
@@ -196,7 +199,7 @@ export function monthSummary(state, month, today) {
     carriedOver: sum(overdue.filter((o) => !isCardBill(o.owner)), (o) => o.amount),
     cardPayments: sum(pendingBills.filter((o) => isCardBill(o.owner)), (o) => o.amount),
     everyday: open ? sum(everyday, (r) => r.left) : 0,
-    goals: open ? (when === 'future' ? plannedGoals : sum(state.goals, (g) => goalForecast(state, g, today, 1)[0].amount)) : 0,
+    goals: sum(pendingGoals, (g) => g.amount),
   };
 
   const forecast = {
@@ -208,7 +211,7 @@ export function monthSummary(state, month, today) {
   forecast.surplus = forecast.net - forecast.bills - forecast.everyday - forecast.goals;
 
   const received = when === 'current' ? actualFigures(inMonth(state, month).filter((tx) => tx.date <= today)) : actual;
-  return { month, when, planned, actual, pending, forecast, everyday, remainingToday: received.remaining, items: { income: pendingIncome, bills: pendingBills } };
+  return { month, when, planned, actual, pending, forecast, everyday, remainingToday: received.remaining, items: { income: pendingIncome, bills: pendingBills, goals: pendingGoals } };
 }
 
 /** Expected payments whose date has passed without being confirmed. */

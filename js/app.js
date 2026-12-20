@@ -13,14 +13,15 @@ import { goals } from './views/goals.js';
 import { income } from './views/income.js';
 import { bills } from './views/bills.js';
 import { plan } from './views/plan.js';
+import { flow } from './views/flow.js';
 import { downloadRaw, exportData, settings } from './views/settings.js';
 
 const VIEWS = {
   home: ['Home', home], activity: ['Activity', activity], accounts: ['Accounts', accounts], simulator: ['Simulator', simulator], goals: ['Goals', goals],
-  income: ['Income', income], bills: ['Bills', bills], plan: ['Plan', plan], settings: ['Settings', settings],
+  income: ['Income', income], bills: ['Bills', bills], plan: ['Plan', plan], flow: ['Money Flow', flow], settings: ['Settings', settings],
 };
 const PRIMARY = ['home', 'activity', 'accounts', 'simulator', 'goals'];
-const SECONDARY = ['income', 'bills', 'plan', 'settings'];
+const SECONDARY = ['income', 'bills', 'plan', 'flow', 'settings'];
 
 const main = document.querySelector('main');
 const banner = document.getElementById('banner');
@@ -77,7 +78,7 @@ function renderBanner() {
 }
 
 function buildNav() {
-  const item = (name, withIcon) => h('li', {}, h('a', { href: `#/${name}`, 'data-route': name }, withIcon && icon(name), h('span', {}, VIEWS[name][0])));
+  const item = (name, withIcon) => h('li', {}, h('a', { href: `#/${name}`, 'data-route': name }, withIcon && icon(name), h('span', {}, name === 'flow' ? [h('span', { class: 'nav-extra' }, 'Money '), 'Flow'] : VIEWS[name][0])));
   document.getElementById('nav-primary').append(...PRIMARY.map((n) => item(n, true)));
   document.getElementById('nav-secondary').append(...SECONDARY.map((n) => item(n, true)));
 }
