@@ -360,6 +360,11 @@ textarea { resize: vertical; }
 .deductions:empty { display: none; }
 .deduction { display: grid; grid-template-columns: 1fr minmax(96px, 0.7fr) 44px; gap: 6px; }
 .deduction.with-kind { grid-template-columns: 1fr 66px minmax(84px, 0.6fr) 44px; }
+@media (max-width: 479px) {
+  .deduction.with-kind { grid-template-columns: 72px 1fr 44px; }
+  .deduction.with-kind > :first-child { grid-column: 1 / -1; }
+}
+.deduction > .wide { grid-column: 1 / -1; margin-bottom: 8px; }
 .deduction select { padding-left: 10px; padding-right: 28px; }
 .direct { display: grid; gap: 8px; }
 .direct-choice { display: grid; grid-template-columns: 1fr minmax(96px, 0.6fr); gap: 6px; }

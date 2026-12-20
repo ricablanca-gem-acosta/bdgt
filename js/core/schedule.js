@@ -36,6 +36,12 @@ export const anchorDay = (s) => s.day || parts(s.start).day;
 /** The two days of a twice-a-month schedule, 1st half first. Null for any other schedule. */
 export const halfDays = (s) => (s?.freq === 'semimonthly' ? [...s.days].sort((a, b) => a - b) : null);
 
+/** How many paydays a usual month has. Anything less often than monthly counts as one. */
+export function perMonth(s) {
+  const step = dayStep(s);
+  return s.freq === 'semimonthly' ? 2 : step ? Math.max(1, Math.floor(30 / step)) : 1;
+}
+
 /** One canonical form per schedule, so two can be compared and unused fields never linger. */
 export function normalizeSchedule(s) {
   const monthly = monthStep(s) > 0;

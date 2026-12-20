@@ -6,8 +6,8 @@ import { amountToInput, formatPercent, parsePercent } from '../core/money.js';
 import {
   ACCOUNT_TYPES, GOAL_STATUSES, INCOME_TYPES, PRIORITIES, UNPLANNED, activeCategories, byId, categoryName, nextOccurrences, occurrenceId, uid,
 } from '../core/model.js';
-import { FREQUENCIES, PAYDAY, UNITS, normalizeSchedule, nextScheduled, scheduleProblem } from '../core/schedule.js';
-import { ITEMS, defaultPreset, estimateDeductions, estimateMonth } from '../core/payroll.js';
+import { FREQUENCIES, PAYDAY, UNITS, normalizeSchedule, nextScheduled, perMonth, scheduleProblem } from '../core/schedule.js';
+import { DEDUCTION_TIMINGS, ITEMS, TIMINGS, defaultPreset, estimateDeductions, estimateMonth } from '../core/payroll.js';
 import { planFor } from '../core/budget.js';
 import { app, commit } from './context.js';
 import { FieldError, checkbox, confirmAction, dateInput, field, h, icon, moneyInput, notesInput, numberInput, openForm, radios, readMoney, select, textInput } from './dom.js';
@@ -236,16 +236,16 @@ export function incomeForm(source = null) {
   // Philippine payroll preset
   const presetBox = checkbox('preset', 'Estimate Philippine payroll deductions', source ? Boolean(segment.preset) : true, { onchange: () => { presetTouched = true; preview(); } });
   const presetOn = presetBox.querySelector('input');
-  const timing = select('timing', [['split', 'Split across the month’s paydays'], ['first', 'On the first payday of the month'], ['last', 'On the last payday of the month']], preset.timing, { onchange: () => preview() });
+  const timing = select('timing', TIMINGS, preset.timing, { onchange: () => preview() });
   const monthlyBasic = moneyInput('monthlyBasic', preset.monthlyBasic, { oninput: () => preview() });
   const nonTaxable = moneyInput('nonTaxable', preset.nonTaxable || null, { oninput: () => preview() });
   const items = Object.fromEntries(ITEMS.map(([key, name]) => [key, {
     enabled: h('input', { type: 'checkbox', checked: preset.items[key].enabled, onchange: () => preview() }),
-    override: moneyInput(`override-${key}`, preset.items[key].override, { placeholder: 'Estimate', 'aria-label': `${name}: your own amount per payment`, oninput: () => preview() }),
+    override: moneyInput(`override-${key}`, preset.items[key].override, { placeholder: 'Estimate', 'aria-label': `${name}: your own amount for the month`, oninput: () => preview() }),
   }]));
   const presetOptions = h('div', { class: 'stack' },
     h('div', { class: 'preset-items' }, ITEMS.map(([key, name]) => h('div', { class: 'preset-item' }, h('label', { class: 'check' }, items[key].enabled, h('span', {}, name)), items[key].override))),
-    h('p', { class: 'hint' }, 'Turn an item off if it does not apply, or type your own amount per payment. Minimum-wage earners can turn off withholding tax. Government employees can turn off SSS and add GSIS below.'),
+    h('p', { class: 'hint' }, 'Turn an item off if it does not apply, or type your own total for the month. Minimum-wage earners can turn off withholding tax. Government employees can turn off SSS and add GSIS below.'),
     field('When monthly contributions are taken', timing),
     disclosure('preset-more', 'Pay details', h('div', { class: 'two' },
       field('Monthly basic salary', monthlyBasic, { hint: 'For PhilHealth. Leave blank if it equals your regular pay.' }),
@@ -258,21 +258,31 @@ export function incomeForm(source = null) {
       const name = textInput(`custom-name-${i}`, d.name, { 'aria-label': 'Deduction name', placeholder: 'Loan, insurance', oninput: () => { d.name = name.value; preview(); } });
       const kind = select(`custom-kind-${i}`, [['fixed', '₱'], ['percent', '%']], d.kind, { 'aria-label': 'Peso amount or percentage', onchange: () => preview() });
       const value = h('input', { type: 'text', inputmode: 'decimal', class: 'money-input', 'aria-label': 'Deduction amount or percentage', value: d.text ?? (d.value === null ? '' : d.kind === 'percent' ? formatPercent(d.value).replace('%', '') : amountToInput(d.value)), oninput: () => preview() });
-      d.controls = { name, kind, value };
+      // Only a fixed amount, in pay that comes more than once a month, has a timing to choose.
+      const timing = select(`custom-timing-${i}`, DEDUCTION_TIMINGS, d.timing ?? 'split', { 'aria-label': `When ${d.name || 'this deduction'} is taken`, class: 'wide', onchange: () => preview() });
+      d.controls = { name, kind, value, timing };
       return h('div', { class: 'deduction with-kind' }, name, kind, value,
-        h('button', { type: 'button', class: 'button icon-only', 'aria-label': `Remove ${d.name || 'deduction'}`, onclick: () => { keepTyped(); deductions.splice(i, 1); drawDeductions(); preview(); } }, '×'));
+        h('button', { type: 'button', class: 'button icon-only', 'aria-label': `Remove ${d.name || 'deduction'}`, onclick: () => { keepTyped(); deductions.splice(i, 1); drawDeductions(); preview(); } }, '×'),
+        timing);
     }));
+    showTimings();
   }
-  const keepTyped = () => deductions.forEach((d) => { d.text = d.controls.value.value; d.kind = d.controls.kind.value; d.name = d.controls.name.value; });
-  const readDeduction = ({ id, controls: { name, kind, value } }) => {
+  function showTimings() {
+    const often = perMonth(schedule.read()) > 1;
+    for (const { controls } of deductions) controls.timing.hidden = !often || controls.kind.value === 'percent';
+    monthHint.hidden = !deductions.some(({ controls }) => !controls.timing.hidden);
+  }
+  const keepTyped = () => deductions.forEach((d) => { d.text = d.controls.value.value; d.kind = d.controls.kind.value; d.name = d.controls.name.value; d.timing = d.controls.timing.value; });
+  const readDeduction = ({ id, controls: { name, kind, value, timing } }) => {
     if (!name.value.trim()) throw new FieldError('Name each deduction, or remove it.', name);
     const parsed = kind.value === 'percent' ? parsePercent(value.value) : readMoney(value, 'Enter a valid deduction amount.');
     if (parsed === null) throw new FieldError('Enter a percentage from 0 to 100.', value);
-    return { id, name: name.value.trim(), kind: kind.value, value: parsed };
+    return { id, name: name.value.trim(), kind: kind.value, value: parsed, timing: timing.value };
   };
 
+  const monthHint = h('p', { class: 'hint' }, 'Type the total for the whole month, unless you choose to take the amount on every payday.');
   const grossPart = h('div', { class: 'group' },
-    h('h3', {}, 'Deductions'), presetBox, presetOptions, list,
+    h('h3', {}, 'Deductions'), presetBox, presetOptions, list, monthHint,
     h('button', { type: 'button', class: 'button small', onclick: () => { keepTyped(); deductions.push({ id: uid('ded'), name: '', kind: 'fixed', value: null }); drawDeductions(); deductions.at(-1).controls.name.focus(); } }, 'Add another deduction'));
   const result = h('div', { class: 'breakdown', 'aria-live': 'polite' });
   const basis = radios('basis', 'The amount you enter is', [['gross', 'Gross pay, before deductions'], ['net', 'Take-home pay, already net']], segment.basis, () => preview());
@@ -300,6 +310,7 @@ export function incomeForm(source = null) {
     grossPart.hidden = isNet;
     presetOptions.hidden = !presetOn.checked;
     const s = schedule.read();
+    showTimings();
     amountLabel.querySelector('label').textContent = `${isNet ? 'Take-home' : 'Gross'} amount ${s.freq === 'once' ? '' : 'each payday'}`.trim();
     if (received) received.hidden = s.freq !== 'once' || s.start > app.today;
     let draft;

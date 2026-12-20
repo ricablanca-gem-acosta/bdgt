@@ -144,12 +144,41 @@ describe('Philippine payroll rules', () => {
     const one = estimateDeductions({ segment, date: '2026-06-30' });
     const month = estimateMonth({ segment, date: '2026-06-30' });
     equal([month.count, month.gross, month.net], [2, P(50000), one.net * 2]);
-    equal(amounts(month), { sss: P(1750), philhealth: P(1250), pagibig: P(200), tax: amounts(one).tax * 2, d1: P(1000) });
+    equal(amounts(month), { sss: P(1750), philhealth: P(1250), pagibig: P(200), tax: amounts(one).tax * 2, d1: P(500) });
     // One different payday changes only its own share of the month.
     equal(estimateMonth({ segment: { ...segment, preset: null }, gross: P(30000), date: '2026-06-30' }).gross, P(55000));
     equal(estimateMonth({ segment: { ...segment, basis: 'net', deductions: [], preset: null }, date: '2026-06-30' }), { count: 2, gross: null, lines: [], net: P(50000) });
     equal(estimateMonth({ segment: { ...segment, schedule: monthly('2026-06-30') }, date: '2026-06-30' }).gross, P(25000));
     equal(estimateMonth({ segment: { ...segment, preset: null, schedule: { freq: 'weekly', start: '2026-07-24', end: null } }, date: '2026-07-24' }).count, 5);
+  });
+  test('a typed deduction counts once a month, however often pay comes', () => {
+    const loan = (schedule, timing, over = {}) => {
+      const segment = { basis: 'gross', amount: P(30000), schedule, preset: null, deductions: [{ id: 'd1', name: 'Loan', kind: 'fixed', value: P(5000.01), timing, ...over }] };
+      const each = patternDates(schedule, '2026-06').map((date) => estimateDeductions({ segment, date }).lines[0].amount);
+      equal(estimateMonth({ segment, date: '2026-06-05' }).lines[0].amount, each.reduce((a, b) => a + b, 0));
+      return each;
+    };
+    const twice = { freq: 'semimonthly', start: '2026-06-01', days: [15, 30], end: null };
+    equal(loan(twice), [P(2500), P(2500.01)]);
+    equal(loan(twice, 'split'), [P(2500), P(2500.01)]);
+    equal(loan(twice, 'first'), [P(5000.01), 0]);
+    equal(loan(twice, 'last'), [0, P(5000.01)]);
+    equal(loan(twice, 'each'), [P(5000.01), P(5000.01)]);
+    equal(loan(twice, 'each', { kind: 'percent', value: 100 }), [P(300), P(300)], 'a percentage is already per payday');
+    equal(loan(monthly('2026-06-05')), [P(5000.01)]);
+    equal(loan({ freq: 'weekly', start: '2026-06-05', end: null }, 'split'), [P(1250), P(1250), P(1250), P(1250.01)]);
+  });
+  test('your own SSS amount follows the chosen payday, and your own tax is split', () => {
+    const schedule = { freq: 'semimonthly', start: '2026-06-01', days: [15, 30], end: null };
+    const own = (timing) => {
+      const preset = { ...defaultPreset(), timing };
+      preset.items.sss.override = P(1200);
+      preset.items.tax.override = P(3000);
+      return ['2026-06-15', '2026-06-30'].map((d) => { const { sss, tax } = amounts(estimate(schedule, 25000, d, preset)); return [sss, tax]; });
+    };
+    equal(own('split'), [[P(600), P(1500)], [P(600), P(1500)]]);
+    equal(own('first'), [[P(1200), P(1500)], [0, P(1500)]]);
+    equal(own('last'), [[0, P(1500)], [P(1200), P(1500)]]);
   });
   test('a schedule that starts mid-month still uses the full month for brackets', () => {
     const schedule = { freq: 'semimonthly', start: '2026-06-30', days: [15, 30], end: null };

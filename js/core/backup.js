@@ -9,7 +9,7 @@ import {
 } from './model.js';
 import { EVERY, FUNDING_RULES, SHARED } from './funding.js';
 import { CHANGE_TYPES, HORIZONS } from './simulator.js';
-import { ITEMS } from './payroll.js';
+import { DEDUCTION_TIMINGS, ITEMS, TIMINGS } from './payroll.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v, max = 2000) => typeof v === 'string' && v.length <= max;
@@ -114,13 +114,13 @@ export function validateState(state) {
       check(seg.basis === 'gross' || seg.basis === 'net', `${at}: must be gross or take-home.`);
       if (check(Array.isArray(seg.deductions), `${at}: invalid deductions.`)) {
         for (const d of seg.deductions) {
-          const ok = isObject(d) && isId(d.id) && isName(d.name) && (d.kind === 'fixed' ? money(d.value) : d.kind === 'percent' && Number.isInteger(d.value) && d.value >= 0 && d.value <= 10_000);
+          const ok = isObject(d) && isId(d.id) && isName(d.name) && oneOf(DEDUCTION_TIMINGS, d.timing) && (d.kind === 'fixed' ? money(d.value) : d.kind === 'percent' && Number.isInteger(d.value) && d.value >= 0 && d.value <= 10_000);
           check(ok, `${at}: has an invalid deduction.`);
         }
       }
       if (seg.preset !== null) {
         const p = seg.preset;
-        const ok = isObject(p) && isObject(p.items) && ['split', 'first', 'last'].includes(p.timing)
+        const ok = isObject(p) && isObject(p.items) && oneOf(TIMINGS, p.timing)
           && (p.monthlyBasic === null || money(p.monthlyBasic)) && money(p.nonTaxable)
           && ITEMS.every(([key]) => isObject(p.items[key]) && isFlag(p.items[key].enabled) && (p.items[key].override === null || money(p.items[key].override)));
         check(ok, `${at}: has invalid payroll settings.`);

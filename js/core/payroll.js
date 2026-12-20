@@ -94,6 +94,30 @@ export function taxPeriod(s) {
 
 const hasMonthlyPattern = (s) => taxPeriod(s) !== null || s.freq === 'biweekly' || (s.freq === 'custom' && s.unit !== 'month');
 
+/** When a monthly amount is taken. Only a person's own deductions can also be taken in full every payday. */
+export const TIMINGS = [
+  ['split', 'Split across the month’s paydays'],
+  ['first', 'On the first payday of the month'],
+  ['last', 'On the last payday of the month'],
+];
+export const EACH_PAYDAY = 'each';
+export const DEDUCTION_TIMINGS = [...TIMINGS, [EACH_PAYDAY, 'This amount on every payday']];
+
+const FIXED_DETAIL = { split: 'Fixed, split', first: 'Fixed, first payday', last: 'Fixed, last payday', each: 'Fixed, every payday' };
+
+/** One payday's part of an amount given for the whole month. */
+function shareFor(amount, timing, { count, index }) {
+  if (timing === EACH_PAYDAY) return amount;
+  if (timing === 'first') return index === 0 ? amount : 0;
+  if (timing === 'last') return index === count - 1 ? amount : 0;
+  return shareOf(amount, count, index);
+}
+/** Where a payday falls among all the paydays its month has, even ones before tracking began. */
+function placeInMonth(schedule, original) {
+  const paydays = patternDates(schedule, monthOf(original));
+  return { count: Math.max(1, paydays.length), index: Math.max(0, paydays.indexOf(original)) };
+}
+
 export function defaultPreset() {
   const on = () => ({ enabled: true, override: null });
   return { monthlyBasic: null, nonTaxable: 0, timing: 'split', items: { sss: on(), philhealth: on(), pagibig: on(), tax: on() } };
@@ -102,15 +126,14 @@ export function defaultPreset() {
 /**
  * Estimate statutory deductions for one payday.
  * Contributions are monthly amounts: they are worked out once from the whole month's pay,
- * then split across that month's paydays (or taken on the first or last one).
+ * then split across that month's paydays (or taken on the first or last one). An amount the
+ * person typed is a monthly amount too. Their own tax is always split, as tax is due each payday.
  */
 export function estimatePreset({ preset, schedule, gross, regularGross = gross, date, original = date }) {
   const lines = [];
   const gaps = [];
-  const paydays = patternDates(schedule, monthOf(original));
-  const count = Math.max(1, paydays.length);
-  const index = Math.max(0, paydays.indexOf(original));
-  const monthlyPay = gross + regularGross * (count - 1);
+  const place = placeInMonth(schedule, original);
+  const monthlyPay = gross + regularGross * (place.count - 1);
   let contributions = 0;
 
   for (const [key, name] of ITEMS) {
@@ -119,7 +142,7 @@ export function estimatePreset({ preset, schedule, gross, regularGross = gross, 
     let amount = null;
     let detail = 'Set by you';
     if (item.override !== null) {
-      amount = item.override;
+      amount = shareFor(item.override, key === 'tax' ? 'split' : preset.timing, place);
     } else if (gross > 0) {
       const rule = ruleFor(key, date);
       if (!rule) {
@@ -137,9 +160,7 @@ export function estimatePreset({ preset, schedule, gross, regularGross = gross, 
         gaps.push(`${name}: this is a monthly contribution and this pay schedule has no regular monthly amount to base it on.`);
       } else {
         const monthly = rule.compute(key === 'philhealth' && preset.monthlyBasic ? preset.monthlyBasic : monthlyPay);
-        if (preset.timing === 'first') amount = index === 0 ? monthly : 0;
-        else if (preset.timing === 'last') amount = index === count - 1 ? monthly : 0;
-        else amount = shareOf(monthly, count, index);
+        amount = shareFor(monthly, preset.timing, place);
         detail = 'Estimate';
       }
     }
@@ -156,12 +177,13 @@ export function estimateDeductions({ segment, gross = segment.amount, date, orig
   const preset = segment.preset
     ? estimatePreset({ preset: segment.preset, schedule: segment.schedule, gross, regularGross: segment.amount, date, original })
     : { lines: [], gaps: [] };
+  const place = placeInMonth(segment.schedule, original);
   const custom = segment.deductions.map((d) => ({
     id: d.id,
     name: d.name,
-    amount: d.kind === 'percent' ? percentOf(gross, d.value) : d.value,
+    amount: d.kind === 'percent' ? percentOf(gross, d.value) : shareFor(d.value, d.timing, place),
     estimated: false,
-    detail: d.kind === 'percent' ? `${d.value / 100}% of gross` : 'Fixed amount',
+    detail: d.kind === 'percent' ? `${d.value / 100}% of gross` : place.count > 1 ? FIXED_DETAIL[d.timing ?? 'split'] : 'Fixed amount',
   }));
   // A payday cannot have more taken out than it pays, so the lines stop at what is left.
   let net = gross;

@@ -10,6 +10,7 @@ import {
   originalDates, originalDateOf, ownerIdOf, uid,
 } from './model.js';
 import { goalSaved } from './budget.js';
+import { EACH_PAYDAY } from './payroll.js';
 import {
   EVERY, FUNDING_RULES, SHARED, alreadyWithheld, billsFundedBy, directItems, fundingOf, isWithheldBy, nextPayday, paidFrom, roomIn, suggestDirect,
 } from './funding.js';
@@ -365,6 +366,8 @@ export function saveIncomeSource(draft, input) {
   const { basis, amount, schedule, deductions, preset } = clone(input.segment);
   if (schedule.freq === PAYDAY) fail('Choose how often this repeats.');
   const net = basis === 'net';
+  // A percentage is worked out from each payday, so only fixed amounts have a timing to choose.
+  for (const d of deductions) d.timing = d.kind === 'percent' ? EACH_PAYDAY : d.timing ?? 'split';
   applySegment(draft, source, { basis, amount, schedule, deductions: net ? [] : deductions, preset: net ? null : preset }, input.applyFrom);
   const clash = billsFundedBy(draft, source.id).find((bill) => !bill.archived && isWithheldBy(source, bill.name));
   if (clash) fail(`${clash.name} is already paid directly from this income. Remove one of them, or rename it if they are separate, so it is not counted twice.`);

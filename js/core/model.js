@@ -2,11 +2,12 @@
 // Totals, balances and "paid" states are never stored: they are derived from transactions.
 
 import { addDays, addMonths, diffDays, maxDate, minDate, monthEnd, monthOf, monthStart } from './dates.js';
-import { patternDates, scheduleDates } from './schedule.js';
-import { estimateDeductions } from './payroll.js';
+import { patternDates, perMonth, scheduleDates } from './schedule.js';
+import { EACH_PAYDAY, estimateDeductions } from './payroll.js';
 
 export const APP = 'BDGT';
-export const DATA_VERSION = 2; // 2 added a funding choice to bills and expenses
+// 2 added a funding choice to bills and expenses. 3 made typed deductions monthly amounts.
+export const DATA_VERSION = 3;
 export const FAR_PAST = '1900-01-01';
 export const UNPLANNED = '*'; // plan key for spending in categories that have no plan of their own
 
@@ -77,16 +78,33 @@ export function indexOf(state) {
   return index;
 }
 
-/** Older data had no funding choice, so everything in it was paid from the shared budget. */
+/** Bring older data up to the current version. The caller still has to validate the result. */
 export function upgradeState(state) {
-  if (state?.version !== 1) return state;
+  if (state?.version !== 1 && state?.version !== 2) return state;
   const next = clone(state);
   next.version = DATA_VERSION;
   const list = (items) => (Array.isArray(items) ? items.filter((item) => item !== null && typeof item === 'object') : []);
-  for (const tx of list(next.transactions)) if (tx.kind === 'expense') tx.receiptId = null;
-  for (const bill of list(next.bills)) for (const segment of list(bill.segments)) segment.funding = null;
-  for (const record of list(Object.values(next.occurrences ?? {}))) record.payday = null;
+  if (state.version === 1) {
+    // There was no funding choice, so everything was paid from the shared budget.
+    for (const tx of list(next.transactions)) if (tx.kind === 'expense') tx.receiptId = null;
+    for (const bill of list(next.bills)) for (const segment of list(bill.segments)) segment.funding = null;
+    for (const record of list(Object.values(next.occurrences ?? {}))) record.payday = null;
+  }
+  for (const source of list(next.incomeSources)) for (const segment of list(source.segments)) upgradeDeductions(segment, list);
   return next;
+}
+/**
+ * Typed deductions used to come out in full on every payday, which doubled them for pay twice a
+ * month. A fixed amount now counts once a month. The boxes beside SSS and the others did ask for
+ * an amount per payment, so those become a month's worth and the totals stay as they were, unless
+ * the person had chosen a single payday for them.
+ */
+function upgradeDeductions({ schedule, deductions, preset }, list) {
+  for (const d of list(deductions)) d.timing = d.kind === 'percent' ? EACH_PAYDAY : 'split';
+  for (const [key, item] of Object.entries(preset?.items ?? {})) {
+    const perPayment = key === 'tax' || preset.timing === 'split';
+    if (perPayment && Number.isInteger(item?.override)) item.override *= perMonth(schedule ?? {});
+  }
 }
 
 /** Keep a derived result for as long as a finished state lives. Drafts are always worked out afresh. */

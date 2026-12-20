@@ -5,6 +5,7 @@ import { monthSummary } from '../js/core/budget.js';
 import { baselineOf, newScenario, runScenario } from '../js/core/simulator.js';
 import { exportDocument, readBackup, validateState } from '../js/core/backup.js';
 import { createStore, STORAGE_KEY } from '../js/core/store.js';
+import { defaultPreset, estimateMonth } from '../js/core/payroll.js';
 import { P, TODAY, account, bill, fakeStorage, goal, household, income, monthly, spend } from './fixtures.js';
 
 const change = (type, amount, from, over = {}) => ({ id: `c${type}${from}`, type, amount, from, to: null, targetId: null, note: '', ...over });
@@ -107,7 +108,33 @@ describe('JSON backup', () => {
     const text = exportDocument(fullHousehold());
     ok(/not valid JSON/.test(readBackup(text.slice(0, -20)).errors[0]));
     ok(/not a BDGT backup/.test(readBackup('{"hello":1}').errors[0]));
-    ok(/version 3/.test(readBackup(text.replace('"version": 2', '"version": 3')).errors[0]));
+    ok(/version 4/.test(readBackup(text.replace('"version": 3', '"version": 4')).errors[0]));
+  });
+  test('deductions saved before version 3 stop doubling, and receipts keep their amounts', () => {
+    const s = household();
+    const own = (timing) => { const p = { ...defaultPreset(), timing }; p.items.sss.override = P(800); p.items.tax.override = P(1000); p.items.philhealth.enabled = false; p.items.pagibig.enabled = false; return p; };
+    const twice = { freq: 'semimonthly', start: '2026-06-01', days: [5, 20], end: null };
+    const pay = (label, timing) => income(s, { label, segment: { basis: 'gross', amount: P(30000), schedule: twice, preset: own(timing), deductions: [{ id: 'd1', name: 'Loan', kind: 'fixed', value: P(5000) }, { id: 'd2', name: 'Dues', kind: 'percent', value: 100 }] } });
+    const job = pay('Job', 'split');
+    pay('Other job', 'first');
+    act.confirmIncome(s, occurrenceId(job.id, '2026-06-05'), { gross: P(30000), deductions: [{ name: 'Loan', amount: P(5000) }], net: null, date: '2026-06-05', accountId: null, notes: '' }, TODAY);
+    const old = JSON.parse(exportDocument(s));
+    old.version = 2;
+    old.data.version = 2;
+    for (const source of old.data.incomeSources) for (const d of source.segments[0].deductions) delete d.timing;
+
+    const storage = fakeStorage({ [STORAGE_KEY]: JSON.stringify(old.data) });
+    for (const state of [createStore(storage).state, readBackup(JSON.stringify(old)).state]) {
+      equal(validateState(state), []);
+      const month = (source) => Object.fromEntries(estimateMonth({ segment: source.segments[0], date: '2026-06-05' }).lines.map((l) => [l.name, l.amount]));
+      // The boxes asked for an amount per payment, so 800 twice is still 1,600. On one payday it is 800, once.
+      equal(month(state.incomeSources[0]), { SSS: P(1600), 'Withholding tax': P(2000), Loan: P(5000), Dues: P(600) });
+      equal(month(state.incomeSources[1]), { SSS: P(800), 'Withholding tax': P(2000), Loan: P(5000), Dues: P(600) });
+      equal(state.transactions, s.transactions);
+    }
+    const harmed = JSON.parse(exportDocument(s));
+    harmed.data.incomeSources[0].segments[0].deductions[0].timing = 'sometimes';
+    ok(/invalid deduction/.test(readBackup(JSON.stringify(harmed)).errors[0]));
   });
   const broken = {
     'fractional centavos': (d) => { d.transactions[0].net += 0.5; },

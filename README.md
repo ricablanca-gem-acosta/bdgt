@@ -10,6 +10,7 @@ It is a static site: plain HTML, CSS and JavaScript modules, with no build step,
 - Clearing browser data erases it, and other browsers or devices cannot see it. Use **Settings → Export JSON** for backups.
 - The backup is plain text. Keep it somewhere private.
 - Backups from before direct expenses still import, and everything in them is treated as shared. Data saved by this version cannot be opened by an older copy of BDGT.
+- Before data version 3, a fixed deduction was taken in full on every payday. Older data is corrected when it opens. Confirmed receipts keep their amounts.
 - On `https://<user>.github.io/<repository>/`, every project site of the same GitHub user shares one browser storage area. Only publish BDGT next to sites you trust, or give it its own domain.
 
 ## Run it locally
@@ -51,6 +52,7 @@ Push changes to `main` to publish updates. All links are relative and views live
 
 - Money is stored as whole centavos. Dates are calendar dates, without time zones.
 - Pay that arrives more than once a month shows one payday beside the full month.
+- A fixed deduction you type, including your own amount for SSS, PhilHealth, Pag-IBIG or tax, is the total for the month. It is split across the month's paydays, or taken on the first or last one. A deduction you add yourself can also be taken in full on every payday. Percentages apply to each payday's gross pay.
 - Twice-a-month income added partway through a month counts both of that month's paydays by default. If it starts later, Income says which payday is left out and can add it.
 - Each scheduled item counts once: the estimate while it is pending, the real amount in the month it was paid.
 - Overdue bills from earlier months are carried into the current projection. Expected income from earlier months is not, until you confirm it arrived.
