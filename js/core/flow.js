@@ -91,10 +91,22 @@ export function moneyFlow(state, month, today, { projected = false, showSources 
       return ['spending', 'gap', 'goal', 'remaining'].includes(n.role) ? band('pool', n.id) : [];
     }),
   ];
-  return { month, when: summary.when, projected, showSources, mixed: beforeName === 'combined income', totals, nodes, links, empty: nodes.length === 1 };
+  // How each income divides. Like everything else about one source, only there when sources are shown.
+  const split = (showSources ? income : []).map((n) => ({
+    id: n.id, name: n.name, net: n.net, direct: directFrom(n), shared: n.net - directFrom(n),
+    short: sum(gaps.filter((b) => `in:${b.sourceId}` === n.id), (b) => b.gap),
+    items: byItem(direct.filter((p) => p.from === n.id)),
+  }));
+  return { month, when: summary.when, projected, showSources, mixed: beforeName === 'combined income', totals, nodes, links, split, empty: nodes.length === 1 };
 }
 
 const detail = (name, amount, share = '') => ({ name, amount, share });
+/** One entry per expense, so a bill taken from both paydays of a month is listed once. */
+function byItem(payments) {
+  const items = new Map();
+  for (const { item, amount } of payments) items.set(item, (items.get(item) ?? 0) + amount);
+  return [...items].map(([name, amount]) => ({ name, amount })).sort((a, b) => a.name.localeCompare(b.name));
+}
 const fundingNote = (n) => (!n.direct ? '' : n.direct === n.amount ? 'Paid from income' : `${formatMoney(n.direct)} from income`);
 const bothWays = (n) => (n.direct && n.direct < n.amount ? [detail('Paid from income', n.direct), detail('From the shared budget', n.amount - n.direct)] : []);
 const poolBand = (n, showSources) => {
@@ -112,7 +124,7 @@ function directPayments(state, recorded, expected, showSources) {
     ...expected.filter((b) => b.covered > 0).map((b) => ({ sourceId: b.payday.owner.id, categoryId: b.o.owner.categoryId, amount: b.covered, name: b.o.owner.name })),
   ];
   if (showSources) {
-    return payments.map(({ sourceId, ...p }) => ({ ...p, from: `in:${sourceId}`, name: `${byId(state.incomeSources, sourceId)?.label ?? 'Income'}: ${p.name}` }));
+    return payments.map(({ sourceId, ...p }) => ({ ...p, from: `in:${sourceId}`, item: p.name, name: `${byId(state.incomeSources, sourceId)?.label ?? 'Income'}: ${p.name}` }));
   }
   const groups = new Map();
   for (const { categoryId, amount } of payments) {

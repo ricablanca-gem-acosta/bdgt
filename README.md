@@ -81,6 +81,7 @@ An expense or bill is normally paid from the shared budget. Set **Fund from** to
 
 - It rearranges the same monthly figures Home uses, so the totals always match. **Projected** adds what is still expected, including the unspent part of everyday plans.
 - Income starts as one combined band. Individual sources appear only after you turn them on, and the switch goes back off when you leave the view.
+- With individual sources on, **Where each income goes** shows each one as a bar: what it adds to the shared budget, then what it pays directly. The bars share one scale and are listed alphabetically. Open an income's list to see the expenses it pays. The chart goes away with the sources.
 - Income recorded only as take-home pay counts as it is. When it is mixed with gross pay, the starting total is called "combined income", because BDGT never guesses a gross amount.
 - Direct expenses branch off before the shared budget and go straight to their category. A category's total includes both kinds. Anything pay does not cover is drawn as a striped "Not covered by pay" band.
 - Each percentage names what it is a share of, such as "30% of spending".

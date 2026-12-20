@@ -298,6 +298,22 @@ table { width: 100%; border-collapse: collapse; }
 .flow-income { --flow: var(--flow-income); } .flow-deductions { --flow: var(--flow-deductions); } .flow-spending { --flow: var(--flow-spending); }
 .flow-goals { --flow: var(--flow-goals); } .flow-remaining { --flow: var(--flow-remaining); } .flow-shortfall, .flow-gap { --flow: var(--bad); } .flow-pool { --flow: var(--muted); }
 .key.block { width: 12px; height: 12px; border-radius: 3px; background: var(--flow); }
+.splits { display: grid; gap: 20px; }
+.splits > li { display: grid; gap: 6px; min-width: 0; }
+.split-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
+.split-head h3 { min-width: 0; overflow-wrap: anywhere; }
+.split-head p, .split-parts dt, .split-parts .share { color: var(--muted); font-size: 0.875rem; }
+.split-head .money { color: var(--ink); font-size: 1rem; }
+.split-bar { display: flex; gap: 2px; min-width: 8px; height: 22px; }
+.split-bar > span { flex: 0 0 0; min-width: 3px; background: var(--flow); }
+.split-bar > span:first-child { border-radius: 4px 0 0 4px; }
+.split-bar > span:last-child { border-radius: 0 4px 4px 0; }
+.split-bar > span:only-child { border-radius: 4px; }
+.split-parts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.split-parts > div { min-width: 130px; }
+.splits .row-sub.gap { display: flex; align-items: flex-start; gap: 6px; }
+.split-parts dd { font-weight: 600; }
+.split-parts .share { font-weight: 400; }
 .sankey-plot { position: relative; }
 .sankey-plot > svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .sankey .band { fill: var(--flow); fill-opacity: 0.36; transition: fill-opacity 0.12s; }

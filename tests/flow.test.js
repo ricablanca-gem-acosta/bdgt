@@ -132,6 +132,28 @@ describe('Money Flow', () => {
     equal(names(flow, 'deduction'), ['SSS', 'PhilHealth', 'Pag-IBIG', 'Withholding tax']);
     equal(named(flow, 'SSS').details.map((d) => d.name), ['From Ana salary', 'From Ben salary']);
   });
+  test('each income divides into what it shares and what it pays directly', () => {
+    const s = household();
+    const twice = { freq: 'semimonthly', start: '2026-06-01', days: [5, 20], end: null };
+    const ben = income(s, { label: 'Ben salary', segment: { amount: P(20000), schedule: twice } });
+    const ana = income(s, { label: 'Ana salary', segment: { amount: P(1000), schedule: monthly('2026-06-10') } });
+    const pays = (source, rule, over) => bill(s, { funding: { sourceId: source.id, rule }, ...over });
+    pays(ben, 'every', { name: 'Dues', amount: P(500), schedule: { freq: 'payday', start: '2026-06-01', end: null } });
+    pays(ben, 'first', { name: 'Car loan', amount: P(3000), schedule: monthly('2026-06-10') });
+    pays(ana, 'first', { name: 'Insurance', amount: P(1500), schedule: monthly('2026-06-12') });
+    const view = { projected: true, showSources: true };
+    const flow = moneyFlow(s, MONTH, TODAY, view);
+    equal(flow.split.map(({ id: _id, ...row }) => row), [
+      { name: 'Ana salary', net: P(1000), direct: P(1000), shared: 0, short: P(500), items: [{ name: 'Insurance', amount: P(1000) }] },
+      { name: 'Ben salary', net: P(40000), direct: P(4000), shared: P(36000), short: 0, items: [{ name: 'Car loan', amount: P(3000) }, { name: 'Dues', amount: P(1000) }] },
+    ], 'alphabetical, not by size');
+    for (const data of [flow, moneyFlow(pooled(), MONTH, TODAY, view), moneyFlow(busy(), MONTH, TODAY, view)]) {
+      const total = (key) => sum(data.split, (row) => row[key]);
+      equal([total('net'), total('direct'), total('shared'), total('short')], [data.totals.net, data.totals.direct, data.totals.pool, data.totals.gap], 'the same totals as the diagram');
+    }
+    equal(moneyFlow(s, MONTH, TODAY, { projected: true }).split, [], 'hidden with the sources');
+    equal(moneyFlow(s, MONTH, TODAY, { showSources: true }).split, [], 'nothing received yet');
+  });
   test('never invents gross pay for take-home income', () => {
     const s = household();
     receive(s, income(s), '2026-06-01');

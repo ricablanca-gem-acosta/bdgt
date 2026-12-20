@@ -1,9 +1,9 @@
 import { formatMonth } from '../core/dates.js';
-import { formatMoney } from '../core/money.js';
+import { formatMoney, formatShare } from '../core/money.js';
 import { moneyFlow } from '../core/flow.js';
 import { h, icon } from '../ui/dom.js';
 import { flowDiagram } from '../ui/sankey.js';
-import { billRow, button, card, empty, expenseRow, link, money, monthSwitcher, pageHead, tag } from '../ui/parts.js';
+import { billRow, button, card, disclosure, empty, expenseRow, link, money, monthSwitcher, pageHead, tag } from '../ui/parts.js';
 
 // Each visit starts from the combined, actual picture.
 const fresh = () => ({ projected: false, showSources: false, category: null });
@@ -30,6 +30,7 @@ export function flow(ctx) {
     data.empty
       ? h('section', { class: 'card' }, nothing(data, () => set({ projected: true })))
       : [
+        data.split.length > 0 && splitCard(data),
         card({}, figures(data), flowDiagram(data, {
           label: `Money flow for ${formatMonth(month)}, ${data.projected ? 'projected' : 'actual'}. The table after it has the same figures.`,
           selected: view.category,
@@ -59,6 +60,35 @@ function figures({ totals: t }) {
     item('Spending', t.spending, t.gap > 0 && tag(`${formatMoney(t.gap)} not covered`, 'overdue')),
     item('Goals', t.goals, t.returned > 0 && `${formatMoney(t.contributed)} in, ${formatMoney(t.returned)} back`),
     item('Remaining', t.remaining, t.shortfall > 0 && tag('Shortfall', 'overdue')));
+}
+
+/**
+ * Each income as one bar: what it adds to the shared budget, then what it pays directly. All bars
+ * use one scale and start with the shared part, so both can be read at a glance. The order is
+ * alphabetical, and no income is ever compared with another in words or percentages.
+ */
+function splitCard({ split }) {
+  const widest = Math.max(...split.map((s) => s.net));
+  const part = (key, name, amount, net) => h('div', {}, h('dt', {}, h('span', { class: `key block ${key}` }), name), h('dd', {}, money(amount), net > 0 && h('span', { class: 'share' }, ` · ${formatShare(amount, net)}`)));
+  const bar = ({ net, shared, direct }) => {
+    const pieces = [['flow-income', shared], ['flow-spending', direct]].filter(([, amount]) => amount > 0).map(([key, amount]) => {
+      const piece = h('span', { class: key });
+      piece.style.flexGrow = amount;
+      return piece;
+    });
+    const node = h('div', { class: 'split-bar', 'aria-hidden': 'true' }, pieces);
+    node.style.width = `${(net / widest) * 100}%`;
+    return node;
+  };
+  return card({ title: 'Where each income goes' },
+    h('ul', { class: 'splits' }, split.map((s) => h('li', {},
+      h('div', { class: 'split-head' }, h('h3', {}, s.name), h('p', {}, money(s.net, { class: 'strong' }), ' take-home')),
+      s.net > 0 && bar(s),
+      h('dl', { class: 'split-parts' }, part('flow-income', 'Shared budget', s.shared, s.net), part('flow-spending', 'Direct expenses', s.direct, s.net)),
+      s.short > 0 && h('p', { class: 'row-sub gap' }, icon('alert', 'icon small'), h('span', {}, `${formatMoney(s.short)} more is meant to be paid directly, but this pay does not cover it.`)),
+      s.items.length > 0 && disclosure(`split-${s.id}`, `What it pays directly (${s.items.length})`,
+        h('dl', { class: 'ledger' }, s.items.map((item) => h('div', {}, h('dt', {}, item.name), h('dd', {}, money(item.amount))))))))),
+    h('p', { class: 'hint' }, 'Percentages are of each income’s own take-home pay. All bars use the same scale.'));
 }
 
 function choose(node, set) {
