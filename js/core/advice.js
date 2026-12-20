@@ -18,6 +18,8 @@ import { newScenario, runScenario } from './simulator.js';
 
 const HISTORY_MONTHS = 6;
 const CATEGORY_MONTHS = 3;
+const LATE_START = 7; // records that begin after this day of a month do not cover that month
+const LISTED_SHORTFALLS = 3;
 const OUTLOOK_MONTHS = 12;
 
 const REQUEST = `You are a careful, practical personal finance coach. My household is in the Philippines and all amounts are in Philippine pesos (₱). The figures below come from BDGT, our budgeting app.
@@ -81,12 +83,18 @@ function gather(state, today, month) {
     const earlier = addMonths(month, -i);
     if (firstDay && earlier >= monthOf(firstDay)) past.push(monthSummary(state, earlier, today));
   }
+  // Recording often starts partway through a month. An average that counted it would make
+  // spending look low, and savings look like they last far longer than they do.
+  const partial = firstDay && parts(firstDay).day > LATE_START ? monthOf(firstDay) : null;
+  const recent = past.slice(-CATEGORY_MONTHS);
   const balances = activeAccounts(state).map((account) => ({ account, balance: accountBalance(state, account) }));
   const isCard = (b) => b.account.type === 'card';
   return {
     firstDay,
+    partial,
     past,
-    recent: past.slice(-CATEGORY_MONTHS),
+    recent,
+    full: recent.filter((m) => m.month !== partial),
     now: monthSummary(state, month, today),
     deductions: moneyFlow(state, month, today, { projected: true }).nodes.filter((n) => n.role === 'deduction'),
     held: balances.filter((b) => !isCard(b)),
@@ -97,7 +105,7 @@ function gather(state, today, month) {
 
 // --------------------------------------------------------------- sections
 
-function keyFigures(state, today, { now, recent, held, cards, projection }) {
+function keyFigures(state, today, { now, full, held, cards, projection }) {
   const { forecast } = now;
   const when = formatMonth(now.month);
   const share = (amount) => formatShare(amount, forecast.net);
@@ -106,8 +114,9 @@ function keyFigures(state, today, { now, recent, held, cards, projection }) {
   const over = now.everyday.filter((r) => r.over > 0 && r.planned > 0);
   const owed = sum(cards, (b) => Math.max(0, -b.balance));
   const money = sum(held, (b) => b.balance);
-  const spending = average(recent, (m) => m.actual.spending);
-  const deficits = projection.rows.filter((r) => r.deficit);
+  const usual = average(full, (m) => m.actual.spending);
+  const monthly = usual || forecast.spending;
+  const lasts = money > 0 && monthly > 0 ? `, or about ${mulDiv(money, 10, monthly) / 10} months of ${usual ? 'average spending' : 'spending at this month\'s expected level'}` : '';
 
   const paydays = [...new Set(state.incomeSources.flatMap((s) => occurrencesOf(state, s, today, addDays(today, 31))).filter((o) => o.status === 'pending').map((o) => o.date))].sort();
   const beforePay = paydays.length
@@ -126,13 +135,19 @@ function keyFigures(state, today, { now, recent, held, cards, projection }) {
     beforePay.length > 0 && `Bills and card payments due before ${formatDate(paydays[0])}, overdue ones included: ${peso(sum(beforePay, (o) => o.amount))}`,
     ...limits.map((l) => `${plain(l.name)} limit of ${peso(l.limit)} (bills included): ${peso(l.spent)} spent, ${l.level === 'over' ? `${peso(l.spent - l.limit)} over` : `${peso(l.limit - l.spent)} left`}`),
     over.length > 0 && `Everyday spending already over plan: ${over.map((r) => `${plain(r.name)} by ${peso(r.over)}`).join(', ')}`,
-    recent.length > 0 && `Average over the last ${recent.length === 1 ? 'month' : `${recent.length} months`}: take-home pay ${peso(average(recent, (m) => m.actual.net))}, spending ${peso(spending)}, of which everyday ${peso(average(recent, (m) => m.actual.everyday))}`,
+    full.length > 0 && `${full.length === 1 ? `In ${formatMonth(full[0].month)}` : `Average of the last ${full.length} full months`}: take-home pay ${peso(average(full, (m) => m.actual.net))}, spending ${peso(usual)}, of which everyday ${peso(average(full, (m) => m.actual.everyday))}`,
     cards.length > 0 && `Owed on credit cards: ${peso(owed)}`,
-    held.length > 0 && `Money held in accounts: ${peso(money)}${spending > 0 && money > 0 ? `, or about ${mulDiv(money, 10, spending) / 10} months of recent spending` : ''}`,
-    deficits.length > 0
-      ? `Months expected to fall short in the next ${OUTLOOK_MONTHS}: ${deficits.map((r) => `${formatMonth(r.month)} by ${peso(-r.surplus)}`).join(', ')}`
-      : `No month in the next ${OUTLOOK_MONTHS} is expected to fall short`,
+    held.length > 0 && `Money held in accounts: ${peso(money)}${lasts}`,
+    shortfalls(projection.rows.filter((r) => r.deficit)),
   ];
+}
+
+function shortfalls(rows) {
+  if (!rows.length) return `No month in the next ${OUTLOOK_MONTHS} is expected to fall short`;
+  const each = (r) => `${formatMonth(r.month)} by ${peso(-r.surplus)}`;
+  if (rows.length <= LISTED_SHORTFALLS) return `Months expected to fall short in the next ${OUTLOOK_MONTHS}: ${rows.map(each).join(', ')}`;
+  const worst = rows.reduce((low, r) => (r.surplus < low.surplus ? r : low));
+  return `${rows.length} of the next ${OUTLOOK_MONTHS} months are expected to fall short, starting with ${each(rows[0])}. The worst is ${each(worst)}`;
 }
 
 function thisMonth({ now, deductions }) {
@@ -159,14 +174,16 @@ function everyday({ now }) {
     rows.map((r) => [plain(r.name), r.planned ? peso(r.planned) : 'No plan', peso(r.actual), r.over ? `${peso(r.over)} over` : `${peso(r.left)} left`]));
 }
 
-const pastMonths = ({ past }) => past.length > 0 && table(['Month', 'Take-home pay', 'Spending', 'Goals', 'Left over'],
-  past.map(({ month, actual: a }) => [formatMonth(month), peso(a.net), peso(a.spending), peso(a.goals), peso(a.remaining)]));
+const nameOf = (month, { partial, firstDay }) => `${formatMonth(month)}${month === partial ? ` (from ${formatDate(firstDay, { year: false })})` : ''}`;
 
-function byCategory(state, month, { recent }) {
+const pastMonths = ({ past, ...facts }) => past.length > 0 && table(['Month', 'Take-home pay', 'Spending', 'Goals', 'Left over'],
+  past.map(({ month, actual: a }) => [nameOf(month, facts), peso(a.net), peso(a.spending), peso(a.goals), peso(a.remaining)]));
+
+function byCategory(state, month, { recent, ...facts }) {
   const months = [...recent.map((m) => m.month), month];
   const spent = (id, m) => sum(inMonth(state, m).filter((tx) => tx.kind === 'expense' && tx.categoryId === id), (tx) => tx.amount);
   const rows = state.categories.map((c) => [plain(c.name), ...months.map((m) => spent(c.id, m))]).filter(([, ...amounts]) => amounts.some(Boolean));
-  return rows.length > 0 && table(['Category', ...months.map((m) => (m === month ? `${formatMonth(m)} so far` : formatMonth(m)))],
+  return rows.length > 0 && table(['Category', ...months.map((m) => (m === month ? `${formatMonth(m)} so far` : nameOf(m, facts)))],
     rows.map(([name, ...amounts]) => [name, ...amounts.map(peso)]));
 }
 
@@ -218,7 +235,7 @@ const outlook = ({ projection }) => `Assumes income, bills, plans and goals carr
     projection.rows.map((r) => [formatMonth(r.month), peso(r.netIncome), peso(r.direct + r.gap + r.bills + r.other), peso(r.goals), peso(r.surplus), peso(r.closing)]))}`;
 
 /** What the reader could otherwise mistake for a zero. */
-function gaps(state, today, month, { firstDay, past, recent, now, held, cards }) {
+function gaps(state, today, month, { firstDay, partial, past, full, now, held, cards }) {
   const waiting = awaitingConfirmation(state, today);
   const older = waiting.some((o) => monthOf(o.date) < month);
   const everydayPlan = sum(now.everyday, (r) => r.planned);
@@ -226,13 +243,13 @@ function gaps(state, today, month, { firstDay, past, recent, now, held, cards })
   return [
     !state.incomeSources.length && 'No income has been added, so every month looks like a shortfall.',
     !state.bills.length && 'No bills have been added.',
-    !everydayPlan && `There is no plan for everyday spending, so the outlook leaves it out.${recent.length ? ' Use the recent average instead.' : ''}`,
+    !everydayPlan && `There is no plan for everyday spending, so the outlook leaves it out.${full.length ? ' Use the everyday average above instead.' : ''}`,
     waiting.length > 0 && `${count(waiting.length, 'expected payment')} up to today ${waiting.length === 1 ? 'has' : 'have'} not been confirmed as received.${older ? ' Any from earlier months are not counted.' : ''}`,
-    past[0]?.month === (firstDay && monthOf(firstDay)) && `Records start on ${formatDate(firstDay)}, so ${formatMonth(monthOf(firstDay))} may be incomplete.`,
+    partial && `Records start on ${formatDate(firstDay)}, so ${formatMonth(partial)} is incomplete${partial < month ? ' and is left out of the averages' : ''}.`,
     firstDay ? past.length === 0 && 'There are no earlier months to compare with.' : 'No income or expenses have been recorded yet.',
     held.length + cards.length === 0 && 'No accounts have been added, so savings and card debt are unknown.',
     unopened > 0 && `${count(unopened, 'account has', 'accounts have')} no opening balance, so the balance above only reflects recorded entries.`,
     !state.goals.length && 'No savings goals have been added.',
-    'BDGT does not record interest rates, loan balances, insurance, investments or the number of dependents.',
+    'BDGT does not record interest rates, loan balances, insurance cover, investments or the number of dependents.',
   ];
 }

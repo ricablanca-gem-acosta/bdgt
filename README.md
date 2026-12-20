@@ -92,6 +92,7 @@ An expense or bill is normally paid from the shared budget. Set **Fund from** to
 
 - BDGT only copies the text. It never sends it. Once pasted, the AI service can read it and may keep it, so the text is shown first and can be edited.
 - It covers this month, past months, spending by category, bills, goals, balances and a 12-month outlook. The amounts match the app, and it lists what is missing.
+- If your records begin partway through a month, that month is marked and left out of the averages.
 - Income is combined. Names of income sources and accounts, expense descriptions and notes are left out. Names of categories, bills, goals and deductions are included.
 
 ## Philippine payroll preset

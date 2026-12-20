@@ -48,6 +48,31 @@ describe('Text for an AI assistant', () => {
     ok(text.includes('| Rent / flat # two |'));
     for (const block of text.split('\n\n').filter((b) => b.startsWith('|'))) equal(new Set(block.trim().split('\n').map((l) => l.split('|').length)).size, 1);
   });
+  test('a month recorded only in part is marked and kept out of the averages', () => {
+    const s = household();
+    account(s, 'Bank', 'bank', P(30000));
+    income(s, { segment: { amount: P(20000) } });
+    bill(s, { amount: P(10000), schedule: monthly('2026-06-20') });
+    spend(s, P(500), {}, '2026-05-20');
+    const early = adviceText(s, TODAY);
+    ok(/about 3 months of spending at this month's expected level/.test(early), 'not 60 months of 500 pesos');
+    ok(/\| May 2026 \(from May 20\) \|/.test(early) && /May 2026 is incomplete and is left out/.test(early));
+    equal(/Average of|In May 2026/.test(early), false);
+    spend(s, P(14500), {}, '2026-04-02');
+    const later = adviceText(s, TODAY);
+    ok(/Average of the last 2 full months: take-home pay ₱0.00, spending ₱7,500.00/.test(later));
+    ok(/about 4 months of average spending/.test(later));
+    equal(/incomplete/.test(later), false);
+  });
+  test('many months short are summed up, a few are listed', () => {
+    const s = household();
+    income(s, { segment: { amount: P(20000) } });
+    bill(s, { amount: P(12000), schedule: { freq: 'annual', start: '2026-08-10', end: null } });
+    act.setPlan(s, null, 'cat_food', { planned: P(9000), limit: null });
+    ok(/fall short in the next 12: August 2026 by ₱1,000.00\n/.test(adviceText(s, TODAY)));
+    act.setPlan(s, null, 'cat_food', { planned: P(21000), limit: null });
+    ok(/12 of the next 12 months are expected to fall short, starting with June 2026 by ₱1,000.00. The worst is August 2026 by ₱13,000.00/.test(adviceText(s, TODAY)));
+  });
   test('says what is missing instead of showing it as zero', () => {
     const s = household();
     equal(hasFigures(s), false);
