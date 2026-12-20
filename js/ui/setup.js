@@ -1,13 +1,13 @@
 // Forms that describe the household: bills, income sources, accounts, goals, categories and plans.
 
 import * as act from '../core/actions.js';
-import { formatDate, formatMonth } from '../core/dates.js';
+import { formatDate, formatMonth, monthOf, monthStart } from '../core/dates.js';
 import { amountToInput, formatPercent, parsePercent } from '../core/money.js';
 import {
   ACCOUNT_TYPES, GOAL_STATUSES, INCOME_TYPES, PRIORITIES, UNPLANNED, activeCategories, byId, categoryName, nextOccurrences, occurrenceId, uid,
 } from '../core/model.js';
-import { FREQUENCIES, PAYDAY, UNITS, normalizeSchedule, scheduleProblem } from '../core/schedule.js';
-import { ITEMS, defaultPreset, estimateDeductions } from '../core/payroll.js';
+import { FREQUENCIES, PAYDAY, UNITS, normalizeSchedule, nextScheduled, scheduleProblem } from '../core/schedule.js';
+import { ITEMS, defaultPreset, estimateDeductions, estimateMonth } from '../core/payroll.js';
 import { planFor } from '../core/budget.js';
 import { app, commit } from './context.js';
 import { FieldError, checkbox, confirmAction, dateInput, field, h, icon, moneyInput, notesInput, numberInput, openForm, radios, readMoney, select, textInput } from './dom.js';
@@ -219,7 +219,11 @@ export function incomeForm(source = null) {
   const { state } = app.store;
   const apply = applyFromField(source, (date) => { schedule.setStart(date); preview(); });
   const segment = apply.segment ?? { basis: 'gross', amount: null, deductions: [], preset: null };
-  const schedule = scheduleFields(editingSchedule(apply, { freq: 'monthly', start: app.today }), 'pay', () => preview());
+  const schedule = scheduleFields(editingSchedule(apply, { freq: 'monthly', start: app.today }), 'pay', () => {
+    // Twice-a-month pay added partway through a month should still count both of its paydays.
+    if (!source) schedule.setStart(schedule.read().freq === 'semimonthly' ? monthStart(monthOf(app.today)) : app.today);
+    preview();
+  });
   let presetTouched = Boolean(source);
   const preset = segment.preset ?? defaultPreset();
   const deductions = segment.deductions.map((d) => ({ ...d }));
@@ -300,7 +304,8 @@ export function incomeForm(source = null) {
     if (received) received.hidden = s.freq !== 'once' || s.start > app.today;
     let draft;
     try { draft = readSegment(); } catch { result.replaceChildren(h('p', { class: 'hint' }, 'Enter an amount to see the estimate.')); return; }
-    result.replaceChildren(...breakdown(draft, draft.schedule.start, 'Estimate for the first payment'));
+    const date = nextScheduled(draft.schedule);
+    result.replaceChildren(...breakdown(draft, { date, title: `Estimate for the first payday, ${formatDate(date)}` }));
   }
 
   openForm({
@@ -336,16 +341,30 @@ export function incomeForm(source = null) {
   preview();
 }
 
-/** Gross → each deduction → take-home, with anything BDGT could not work out spelled out. */
-export function breakdown(segment, date, title, original = date) {
-  const e = estimateDeductions({ segment, date, original });
-  if (e.gross === null) return [h('p', { class: 'total-line' }, 'Take-home pay: ', money(e.net), '. No deductions are applied.')];
+/**
+ * Gross → each deduction → take-home, with anything BDGT could not work out spelled out.
+ * Pay that arrives more than once a month shows the full month beside the single payday.
+ */
+export function breakdown(segment, { date, original = date, gross = segment.amount, title }) {
+  const e = estimateDeductions({ segment, gross, date, original });
+  const month = estimateMonth({ segment, gross, date, original });
+  const many = month.count > 1;
+  if (e.gross === null) return [h('p', { class: 'total-line' }, 'Take-home pay: ', money(e.net), many ? [' each payday, ', money(month.net), ` in a full month of ${month.count} paydays`] : '', '. No deductions are applied.')];
+  const here = (id) => e.lines.find((l) => l.id === id)?.amount ?? 0;
+  const row = (label, own, total, kind = '') => h('tr', { class: kind }, h('th', { scope: 'row' }, label), h('td', {}, money(own)), h('td', {}, money(total)));
   return [
     title && h('h3', {}, title),
-    h('dl', { class: 'ledger' },
-      h('div', {}, h('dt', {}, 'Gross pay'), h('dd', {}, money(e.gross))),
-      e.lines.map((l) => h('div', {}, h('dt', {}, l.name, h('span', { class: 'row-sub' }, l.detail)), h('dd', {}, money(-l.amount)))),
-      h('div', { class: 'sum' }, h('dt', {}, 'Take-home pay'), h('dd', {}, money(e.net)))),
+    many
+      ? h('table', { class: 'flow' },
+        h('thead', {}, h('tr', {}, h('td'), h('th', { scope: 'col' }, 'This payday'), h('th', { scope: 'col' }, 'Full month', h('span', { class: 'row-sub' }, `${month.count} paydays`)))),
+        h('tbody', {},
+          row('Gross pay', e.gross, month.gross),
+          month.lines.map((l) => row([l.name, h('span', { class: 'row-sub' }, l.detail)], 0 - here(l.id), 0 - l.amount)),
+          row('Take-home pay', e.net, month.net, 'sum')))
+      : h('dl', { class: 'ledger' },
+        h('div', {}, h('dt', {}, 'Gross pay'), h('dd', {}, money(e.gross))),
+        e.lines.map((l) => h('div', {}, h('dt', {}, l.name, h('span', { class: 'row-sub' }, l.detail)), h('dd', {}, money(0 - l.amount)))),
+        h('div', { class: 'sum' }, h('dt', {}, 'Take-home pay'), h('dd', {}, money(e.net)))),
     e.gaps.length > 0 && h('div', { class: 'note warn' }, icon('alert'), h('div', {}, e.gaps.map((g) => h('p', {}, g)), h('p', {}, 'Type your own amount for these, or enter take-home pay instead.'))),
   ].filter(Boolean);
 }

@@ -4,7 +4,7 @@ import { addMonths, formatDate, formatDay, formatMonth, monthOf, timeUntil } fro
 import { formatMoney } from '../core/money.js';
 import { ACCOUNT_TYPES, STATUS_LABELS, accountName, activeAccounts, billStatus, byId, categoryName, labelOf } from '../core/model.js';
 import { h, hasIcon, icon, select } from './dom.js';
-import { FUNDING_RULES, EVERY, coverageOf, isDirect } from '../core/funding.js';
+import { EVERY, coverageOf, isDirect, ruleName } from '../core/funding.js';
 import { changeOne, editExpense, editPayment, markPaid } from './forms.js';
 
 export const button = (label, onclick, props = {}) => h('button', { type: 'button', class: 'button', onclick, ...props }, label);
@@ -61,9 +61,9 @@ export function gapText({ gap, payday, missed }) {
   return missed ? `The payment for this has passed, so ${formatMoney(gap)} is not covered` : `No payment to take this from, so ${formatMoney(gap)} is not covered`;
 }
 /** How a bill is usually paid, or an empty string for the shared budget. */
-export function fundingText({ funding }) {
+export function fundingText(state, { funding }) {
   if (!funding) return '';
-  const [, rule] = FUNDING_RULES.find(([key]) => key === funding.rule);
+  const rule = ruleName(byId(state.incomeSources, funding.sourceId), funding.rule);
   return funding.rule === EVERY ? 'Paid from income' : `Paid from income: ${rule[0].toLowerCase()}${rule.slice(1)}`;
 }
 

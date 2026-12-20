@@ -5,7 +5,7 @@ import * as act from '../core/actions.js';
 import { formatDate, formatMonth, monthOf } from '../core/dates.js';
 import { formatMoney, sum } from '../core/money.js';
 import { byId, categoryName, isCardBill, nextOccurrences } from '../core/model.js';
-import { EVERY, FUNDING_RULES, SHARED, directItems, fundingOf, isDirect, nextPayday, paidFrom, roomIn, suggestDirect } from '../core/funding.js';
+import { EVERY, SHARED, directItems, fundingOf, fundingRules, halfOf, isDirect, nextPayday, paidFrom, roomIn, suggestDirect } from '../core/funding.js';
 import { describeSchedule } from '../core/schedule.js';
 import { app, commit } from './context.js';
 import { FieldError, field, h, icon, moneyInput, openForm, readMoney, select } from './dom.js';
@@ -51,18 +51,29 @@ export function fundField({ date, receiptId = null, sourceId = null, exceptId = 
     const chosen = byId(state.incomeSources, source.value);
     const options = !chosen ? [] : [
       ...receiptsOf(state, chosen.id, month).map((tx) => [`receipt:${tx.id}`, `${formatDate(tx.date)}, ${formatMoney(roomIn(state, tx, exceptId))} left`]),
-      ...(future ? upcoming(state, chosen, app.today).flatMap((p, i) => [[`once:${p.id}`, `${formatDate(p.date)}, when it arrives`], ...(i === 0 ? [[`every:${p.id}`, `Every payment from ${formatDate(p.date)}`]] : [])]) : []),
+      ...(future ? waiting(chosen) : []),
     ];
-    // Keep "every payment" at the end of the list.
-    options.sort((a, b) => Number(a[0].startsWith('every')) - Number(b[0].startsWith('every')));
     const before = payment?.value || (receiptId && `receipt:${receiptId}`);
     payment = select('fundPayment', options.length ? options : [['', 'None to choose']], before, { onchange: explain });
     paymentBox.replaceChildren(field('Payment', payment));
     explain();
   }
+  /** Payments still to come: one of them, or the same expense again and again. */
+  function waiting(chosen) {
+    const next = upcoming(state, chosen, app.today, 24);
+    const from = (p) => formatDate(p.date);
+    const half = [0, 1].map((i) => next.find((p) => halfOf(chosen, p.original) === i));
+    return [
+      ...next.slice(0, 3).map((p) => [`once:${p.id}`, `${from(p)}, when it arrives`]),
+      ...(half[0] ? [[`first:${half[0].id}`, `Every 1st half, from ${from(half[0])}`]] : []),
+      ...(half[1] ? [[`last:${half[1].id}`, `Every 2nd half, from ${from(half[1])}`]] : []),
+      ...(next[0] ? [[`every:${next[0].id}`, `Every payment, from ${from(next[0])}`]] : []),
+    ];
+  }
   function explain() {
-    const waits = from.value === 'income' && /^(once|every):/.test(payment.value);
-    hint.textContent = waits ? 'Saved as a bill. BDGT records the expense when you confirm that payment.'
+    const [kind] = payment.value.split(':');
+    const waits = from.value === 'income' && Boolean(kind) && kind !== 'receipt';
+    hint.textContent = waits ? kind === 'once' ? 'Saved as a bill. BDGT records the expense when you confirm that payment.' : 'Saved as a bill that repeats. BDGT records the expense each time you confirm one of these payments.'
       : payment.value ? 'Taken out of take-home pay before the rest joins the shared budget.'
         : `No payment from this source is recorded in ${formatMonth(monthOf(date.value || app.today))}. Confirm one under Income first.`;
     hint.hidden = from.value !== 'income' || !sources.length;
@@ -74,7 +85,7 @@ export function fundField({ date, receiptId = null, sourceId = null, exceptId = 
 
   return {
     node: picker.node,
-    /** { receiptId } to record now, or { payday, every } to wait for a payment. */
+    /** { receiptId } to record now, or { payday, repeat } to wait for a payment. */
     read() {
       if (!from.value) throw new FieldError('Choose what pays for this.', from);
       if (from.value === SHARED) return { receiptId: null };
@@ -82,7 +93,7 @@ export function fundField({ date, receiptId = null, sourceId = null, exceptId = 
       if (!payment.value) throw new FieldError('No payment from this source has arrived in that month. Choose another source or the shared budget.', payment);
       const [kind, ...rest] = payment.value.split(':');
       const id = rest.join(':');
-      return kind === 'receipt' ? { receiptId: id } : { payday: id, every: kind === 'every' };
+      return kind === 'receipt' ? { receiptId: id } : { payday: id, repeat: kind === 'once' ? null : kind };
     },
   };
 }
@@ -92,11 +103,18 @@ export function billFundField({ funding, sourceId = null, onchange }) {
   const { state } = app.store;
   const from = select('fund', [[SHARED, 'Shared budget'], ['income', 'Income source']], funding || sourceId ? 'income' : SHARED, { onchange: () => changed() });
   const sources = sourceOptions(state, funding?.sourceId);
-  const source = select('fundSource', sources, funding?.sourceId ?? sourceId, { onchange: () => changed() });
-  const rule = select('fundRule', FUNDING_RULES, funding?.rule ?? 'first', { onchange: () => changed() });
+  const source = select('fundSource', sources, funding?.sourceId ?? sourceId, { onchange: () => { drawRules(); changed(); } });
+  const ruleBox = h('div');
+  let rule = null;
+  // Twice-a-month pay names its halves, so the choices depend on the source.
+  function drawRules() {
+    rule = select('fundRule', fundingRules(byId(state.incomeSources, source.value)), rule?.value ?? funding?.rule ?? 'first', { onchange: () => changed() });
+    ruleBox.replaceChildren(field('Payment to use', rule));
+  }
   const hint = h('p', { class: 'hint', 'aria-live': 'polite' });
-  const details = sources.length ? h('div', { class: 'two' }, field('Income source', source), field('Payment to use', rule)) : h('p', { class: 'note' }, icon('info'), NO_SOURCES);
+  const details = sources.length ? h('div', { class: 'two' }, field('Income source', source), ruleBox) : h('p', { class: 'note' }, icon('info'), NO_SOURCES);
   const picker = fundPicker({ from, details, hint });
+  drawRules();
   const isEvery = () => from.value === 'income' && sources.length > 0 && rule.value === EVERY;
   function changed() {
     picker.draw();
@@ -247,7 +265,7 @@ export function linkExisting(source) {
     const { kind, id } = chosen();
     if (kind === 'bill') {
       const { next } = bills.find((b) => b.bill.id === id);
-      control = select('rule', FUNDING_RULES.filter(([rule]) => rule !== EVERY), 'first');
+      control = select('rule', fundingRules(source).filter(([rule]) => rule !== EVERY), 'first');
       how.replaceChildren(field('Payment to use', control, { hint: `From ${formatDate(next.date)} on. ${describeSchedule(next.segment.schedule)}, with the same reminders as before.` }));
     } else {
       const month = monthOf(byId(state.transactions, id).date);

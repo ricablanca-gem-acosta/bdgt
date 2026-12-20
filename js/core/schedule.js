@@ -33,6 +33,9 @@ function monthStep(s) {
 /** The day the user asked for. Kept apart from `start` so Jan 31 → Feb 28 → Mar 31. */
 export const anchorDay = (s) => s.day || parts(s.start).day;
 
+/** The two days of a twice-a-month schedule, 1st half first. Null for any other schedule. */
+export const halfDays = (s) => (s?.freq === 'semimonthly' ? [...s.days].sort((a, b) => a - b) : null);
+
 /** One canonical form per schedule, so two can be compared and unused fields never linger. */
 export function normalizeSchedule(s) {
   const monthly = monthStep(s) > 0;
@@ -81,7 +84,7 @@ export function scheduleDates(s, from, to) {
   }
 
   const months = s.freq === 'semimonthly' ? 1 : monthStep(s);
-  const days = s.freq === 'semimonthly' ? [...s.days].sort((a, b) => a - b) : [anchorDay(s)];
+  const days = halfDays(s) ?? [anchorDay(s)];
   const first = monthOf(s.start);
   const skip = Math.max(0, Math.floor(diffMonths(first, monthOf(low)) / months));
   for (let m = addMonths(first, skip * months); monthStart(m) <= high; m = addMonths(m, months)) {
@@ -92,6 +95,9 @@ export function scheduleDates(s, from, to) {
   }
   return dates;
 }
+
+/** The first date a schedule produces. Its start is not always one, such as the 1st for pay on the 15th and 30th. */
+export const nextScheduled = (s) => scheduleDates(s, s.start, addDays(s.start, 62))[0] ?? s.start;
 
 /**
  * Every payday the pattern implies in a calendar month, even before the schedule's first

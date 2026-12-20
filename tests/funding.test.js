@@ -1,7 +1,7 @@
 import { describe, equal, ok, test, throws } from './harness.js';
 import * as act from '../js/core/actions.js';
-import { EVERY, SHARED, billsFundedBy, coverageOf, directItems, fundingOf, openBills, paidFrom, roomIn, suggestDirect } from '../js/core/funding.js';
-import { accountBalance, billAlerts, billStatus, findOccurrence, nextOccurrences, occurrenceId } from '../js/core/model.js';
+import { EVERY, SHARED, billsFundedBy, coverageOf, directItems, fundingOf, fundingRules, openBills, paidFrom, roomIn, suggestDirect } from '../js/core/funding.js';
+import { accountBalance, billAlerts, billStatus, findOccurrence, missedPaydays, nextOccurrences, occurrenceId } from '../js/core/model.js';
 import { everydayRows, expenses, monthSummary } from '../js/core/budget.js';
 import { moneyFlow } from '../js/core/flow.js';
 import { frameFor, layoutFlow } from '../js/core/flow-layout.js';
@@ -469,5 +469,56 @@ describe('Direct expenses elsewhere', () => {
       harm(doc.data);
       ok(readBackup(JSON.stringify(doc)).errors?.length > 0, name);
     }
+  });
+});
+
+describe('Income paid twice a month', () => {
+  const half = (s, job, date, repeat) => act.addDirectBill(s, { amount: P(1000), categoryId: 'cat_food', description: `On ${repeat}`, accountId: null }, { payday: occurrenceId(job.id, date), repeat });
+  const paydays = (s, owner, count) => nextOccurrences(s, owner, TODAY, count).map((o) => [o.date, fundingOf(s, o).payday?.original]);
+
+  test('an expense can repeat on the 1st half, the 2nd half or both', () => {
+    const { s, job } = twicePaid();
+    equal(paydays(s, half(s, job, '2026-07-05', 'first'), 3), [['2026-07-05', '2026-07-05'], ['2026-08-05', '2026-08-05'], ['2026-09-05', '2026-09-05']]);
+    equal(paydays(s, half(s, job, '2026-06-20', 'last'), 3), [['2026-06-20', '2026-06-20'], ['2026-07-20', '2026-07-20'], ['2026-08-20', '2026-08-20']]);
+    equal(paydays(s, half(s, job, '2026-06-20', EVERY), 3), [['2026-06-20', '2026-06-20'], ['2026-07-05', '2026-07-05'], ['2026-07-20', '2026-07-20']]);
+    equal(paydays(s, half(s, job, '2026-06-20', null), 3), [['2026-06-20', '2026-06-20']]);
+    // Insurance (3,000) and the 1st half come out of the 5th. The 2nd half comes out of the 20th.
+    const on = (date) => directItems(s, occ(s, job, date)).map((i) => i.o.owner.name).sort();
+    equal([on('2026-08-05'), on('2026-08-20')], [['Insurance', 'On every', 'On first'], ['On every', 'On last']]);
+    sound(s);
+    equal(readBackup(exportDocument(s)).state.bills, s.bills);
+  });
+  test('the 30th goes back to the 30th after February', () => {
+    const s = household();
+    const job = income(s, { segment: { amount: P(20000), schedule: { freq: 'semimonthly', start: '2027-02-01', days: [15, 30], end: null } } });
+    equal(paydays(s, half(s, job, '2027-02-28', 'last'), 2), [['2027-02-28', '2027-02-28'], ['2027-03-30', '2027-03-30']]);
+  });
+  test('halves are only offered for pay that has them', () => {
+    const { s, job } = twicePaid();
+    const weekly = income(s, { label: 'Stall', segment: { amount: P(2000), schedule: { freq: 'weekly', start: '2026-06-05', end: null } } });
+    equal(fundingRules(job).map(([, name]) => name), ['1st half of the month (5th)', '2nd half of the month (20th)', 'Latest payment on or before the due date', 'Every payment']);
+    equal(fundingRules(weekly)[0][1], 'First payment of the month it is due');
+    throws(() => half(s, weekly, '2026-06-19', 'first'), /twice a month/);
+  });
+  test('a half that is missing is flagged, not taken from the other half', () => {
+    const s = household();
+    const job = income(s, { segment: { amount: P(20000), schedule: twice('2026-06-15') } });
+    const cover = insurance(s, job, { schedule: monthly('2026-06-18') });
+    equal(coverageOf(s, occ(s, cover, '2026-06-18'), TODAY).gap, P(3000));
+    equal(fundingOf(s, occ(s, cover, '2026-07-18')).payday.original, '2026-07-05');
+  });
+  test('a month that began partway can count its earlier payday', () => {
+    const s = household();
+    const job = income(s, { segment: { amount: P(20000), schedule: twice('2026-06-15') } });
+    const cover = insurance(s, job, { schedule: monthly('2026-06-18') });
+    receive(s, job, '2026-06-20', {}, '2026-06-20');
+    equal([summary(s).planned.net, missedPaydays(job)], [P(20000), ['2026-06-05']]);
+    throws(() => act.countFrom(s, job.id, '2026-06-04'), /already counted/);
+
+    act.countFrom(s, job.id, '2026-06-05');
+    equal([summary(s).planned.net, missedPaydays(job), summary(s, '2026-05').planned.net], [P(40000), [], 0]);
+    equal([occ(s, job, '2026-06-05').status, occ(s, job, '2026-06-20').status], ['pending', 'done']);
+    equal(coverageOf(s, occ(s, cover, '2026-06-18'), TODAY).gap, 0);
+    sound(s);
   });
 });

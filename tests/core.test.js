@@ -2,7 +2,7 @@ import { describe, equal, ok, test } from './harness.js';
 import { amountToInput, formatMoney, formatPercent, mulDiv, parseAmount, parsePercent, percentOf, shareOf } from '../js/core/money.js';
 import { addDays, addMonths, diffMonths, isDate, monthEnd, timeUntil, todayKey, weekday } from '../js/core/dates.js';
 import { describeSchedule, patternDates, scheduleDates, scheduleProblem } from '../js/core/schedule.js';
-import { defaultPreset, estimateDeductions, estimatePreset, ruleFor, withholdingTax } from '../js/core/payroll.js';
+import { defaultPreset, estimateDeductions, estimateMonth, estimatePreset, ruleFor, withholdingTax } from '../js/core/payroll.js';
 import { P, monthly } from './fixtures.js';
 
 describe('Money', () => {
@@ -137,6 +137,19 @@ describe('Philippine payroll rules', () => {
     equal(total(), [P(875), P(875)]);
     equal(total({ ...defaultPreset(), timing: 'first' }), [P(1750), 0]);
     equal(total({ ...defaultPreset(), timing: 'last' }), [0, P(1750)]);
+  });
+  test('a full month adds up every payday, whatever day tracking starts', () => {
+    const schedule = { freq: 'semimonthly', start: '2026-06-30', days: [15, 30], end: null };
+    const segment = { basis: 'gross', amount: P(25000), schedule, deductions: [{ id: 'd1', name: 'Loan', kind: 'fixed', value: P(500) }], preset: defaultPreset() };
+    const one = estimateDeductions({ segment, date: '2026-06-30' });
+    const month = estimateMonth({ segment, date: '2026-06-30' });
+    equal([month.count, month.gross, month.net], [2, P(50000), one.net * 2]);
+    equal(amounts(month), { sss: P(1750), philhealth: P(1250), pagibig: P(200), tax: amounts(one).tax * 2, d1: P(1000) });
+    // One different payday changes only its own share of the month.
+    equal(estimateMonth({ segment: { ...segment, preset: null }, gross: P(30000), date: '2026-06-30' }).gross, P(55000));
+    equal(estimateMonth({ segment: { ...segment, basis: 'net', deductions: [], preset: null }, date: '2026-06-30' }), { count: 2, gross: null, lines: [], net: P(50000) });
+    equal(estimateMonth({ segment: { ...segment, schedule: monthly('2026-06-30') }, date: '2026-06-30' }).gross, P(25000));
+    equal(estimateMonth({ segment: { ...segment, preset: null, schedule: { freq: 'weekly', start: '2026-07-24', end: null } }, date: '2026-07-24' }).count, 5);
   });
   test('a schedule that starts mid-month still uses the full month for brackets', () => {
     const schedule = { freq: 'semimonthly', start: '2026-06-30', days: [15, 30], end: null };

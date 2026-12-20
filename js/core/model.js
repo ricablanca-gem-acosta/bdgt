@@ -2,7 +2,7 @@
 // Totals, balances and "paid" states are never stored: they are derived from transactions.
 
 import { addDays, addMonths, diffDays, maxDate, minDate, monthEnd, monthOf, monthStart } from './dates.js';
-import { scheduleDates } from './schedule.js';
+import { patternDates, scheduleDates } from './schedule.js';
 import { estimateDeductions } from './payroll.js';
 
 export const APP = 'BDGT';
@@ -113,7 +113,7 @@ export const findOwner = (state, id) => byId(state.bills, id) ?? byId(state.inco
 
 const isPausedOn = (owner, date) => owner.pauses.some((p) => date >= p.from && (p.to === null || date < p.to));
 
-function segmentFor(owner, date) {
+export function segmentFor(owner, date) {
   return owner.segments.filter((s) => s.from <= date).at(-1) ?? null;
 }
 
@@ -256,6 +256,15 @@ export const isCardBill = (bill) => bill.kind === 'card';
 
 export function estimateIncome(occurrence, gross = occurrence.amount) {
   return estimateDeductions({ segment: occurrence.segment, gross, date: occurrence.date, original: occurrence.original });
+}
+
+/**
+ * Paydays left out of the month a twice-a-month income began in, because tracking started after
+ * them. They make that month's income look like half of what it is.
+ */
+export function missedPaydays(source) {
+  const { schedule } = source.segments[0];
+  return schedule.freq === 'semimonthly' ? patternDates(schedule, monthOf(schedule.start)).filter((d) => d < schedule.start) : [];
 }
 
 export const incomeInMonth = (state, month) =>

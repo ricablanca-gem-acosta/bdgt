@@ -140,7 +140,7 @@ export function estimatePreset({ preset, schedule, gross, regularGross = gross, 
         if (preset.timing === 'first') amount = index === 0 ? monthly : 0;
         else if (preset.timing === 'last') amount = index === count - 1 ? monthly : 0;
         else amount = shareOf(monthly, count, index);
-        detail = count > 1 && preset.timing === 'split' ? `Estimate, 1 of ${count} shares this month` : 'Estimate';
+        detail = 'Estimate';
       }
     }
     if (amount === null) continue;
@@ -173,4 +173,19 @@ export function estimateDeductions({ segment, gross = segment.amount, date, orig
   const asked = [...preset.lines, ...custom].reduce((total, line) => total + line.amount, 0);
   const gaps = gross > 0 && asked > gross ? [...preset.gaps, 'These deductions add up to more than the payment, so the estimate stops at its gross amount.'] : preset.gaps;
   return { gross, lines, gaps, net };
+}
+
+/** The same breakdown for every payday in the month, added up. `count` is how many there are. */
+export function estimateMonth({ segment, gross = segment.amount, date, original = date }) {
+  const paydays = patternDates(segment.schedule, monthOf(original));
+  const lines = new Map();
+  let total = 0;
+  let net = 0;
+  for (const day of paydays) {
+    const e = estimateDeductions(day === original ? { segment, gross, date, original } : { segment, date: day });
+    total += e.gross ?? 0;
+    net += e.net;
+    for (const line of e.lines) lines.set(line.id, { ...line, amount: line.amount + (lines.get(line.id)?.amount ?? 0) });
+  }
+  return { count: paydays.length, gross: segment.basis === 'net' ? null : total, lines: [...lines.values()], net };
 }

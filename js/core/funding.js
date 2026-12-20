@@ -2,11 +2,12 @@
 // A bill's schedule carries the usual choice, and a single occurrence can differ from it.
 // A recorded expense points at the receipt that paid it, so a direct expense is never a guess.
 
-import { addMonths, diffMonths, maxDate, minDate, monthEnd, monthOf, monthStart } from './dates.js';
+import { addMonths, diffMonths, maxDate, minDate, monthEnd, monthOf, monthStart, ordinal } from './dates.js';
 import { sum } from './money.js';
 import {
-  byId, estimateIncome, findOccurrence, indexOf, isCardBill, nextOccurrences, occurrenceId, occurrencesOf, originalDates, ownerIdOf, remember, unresolved,
+  byId, estimateIncome, findOccurrence, indexOf, isCardBill, nextOccurrences, occurrenceId, occurrencesOf, originalDates, ownerIdOf, remember, segmentFor, unresolved,
 } from './model.js';
+import { halfDays, patternDates } from './schedule.js';
 import { ITEMS } from './payroll.js';
 
 export const SHARED = 'shared';
@@ -17,6 +18,20 @@ export const FUNDING_RULES = [
   ['before', 'Latest payment on or before the due date'],
   [EVERY, 'Every payment'],
 ];
+
+/** Which half of the month a twice-a-month payday is: 0 or 1. Null when pay comes on another schedule. */
+export function halfOf(source, date) {
+  const schedule = segmentFor(source, date)?.schedule;
+  return halfDays(schedule) ? patternDates(schedule, monthOf(date)).indexOf(date) : null;
+}
+/** The choices for one income. Pay that comes twice a month is named by its halves. */
+export function fundingRules(source) {
+  const days = halfDays(source?.segments.at(-1).schedule);
+  if (!days) return FUNDING_RULES;
+  const halves = { first: `1st half of the month (${ordinal(days[0])})`, last: `2nd half of the month (${ordinal(days[1])})` };
+  return FUNDING_RULES.map(([rule, label]) => [rule, halves[rule] ?? label]);
+}
+export const ruleName = (source, rule) => fundingRules(source).find(([key]) => key === rule)[1];
 
 export const isDirect = (tx) => tx.kind === 'expense' && Boolean(tx.receiptId);
 /** Expenses paid straight from a receipt, and how much of it is left for the shared budget. */
@@ -34,7 +49,9 @@ function paydayFor(state, { sourceId, rule }, o) {
   const month = monthOf(o.date);
   const [from, to] = rule === 'before' ? [monthStart(addMonths(month, -1)), o.date] : [monthStart(month), monthEnd(month)];
   const dates = originalDates(state, source, from, to);
-  const date = rule === 'first' ? dates[0] : dates.at(-1);
+  // A half that was not paid is never swapped for the other one.
+  const date = rule === 'first' ? dates.find((d) => halfOf(source, d) !== 1)
+    : rule === 'last' ? dates.filter((d) => halfOf(source, d) !== 0).at(-1) : dates.at(-1);
   return date ? usable(findOccurrence(state, occurrenceId(sourceId, date))) : null;
 }
 

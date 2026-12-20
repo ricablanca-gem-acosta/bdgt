@@ -50,6 +50,8 @@ Push changes to `main` to publish updates. All links are relative and views live
 | Projected month-end | The same, plus everything still expected this month |
 
 - Money is stored as whole centavos. Dates are calendar dates, without time zones.
+- Pay that arrives more than once a month shows one payday beside the full month.
+- Twice-a-month income added partway through a month counts both of that month's paydays by default. If it starts later, Income says which payday is left out and can add it.
 - Each scheduled item counts once: the estimate while it is pending, the real amount in the month it was paid.
 - Overdue bills from earlier months are carried into the current projection. Expected income from earlier months is not, until you confirm it arrived.
 - Paying a credit card is a transfer. The purchases were already counted as spending, so a balance owed from before you started using BDGT is never counted as spending.
@@ -61,6 +63,7 @@ Push changes to `main` to publish updates. All links are relative and views live
 An expense or bill is normally paid from the shared budget. Set **Fund from** to **Income source** when it comes out of someone's pay first. You can also add or link one from the source under **Income**.
 
 - **Which payment:** a bill can use the first or last payment of the month it is due, the latest payment on or before its due date, or every payment. One occurrence can use a different payment without changing the rest.
+- **Pay that comes twice a month:** choose the 1st or 2nd half of every month, for a bill or when adding an expense. A half that did not arrive is never swapped for the other one. The bill is flagged instead.
 - **Confirming pay** lists what that payment covers and what is left for the shared budget. Each item can be paid, given another amount, moved to the next payment, left unpaid, paid from the shared budget, or marked as already taken out. Confirming records each expense once and clears its reminder. If it was already recorded, that record is used.
 - **Not enough pay:** the bill stays unpaid and the missing amount is shown, even if the household has money left over. The forecast still counts the whole bill. Nothing moves to the shared budget unless you choose it.
 - **A skipped payment** does not move its bills to another payday. They are flagged until you decide.

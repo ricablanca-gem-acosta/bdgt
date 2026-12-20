@@ -54,7 +54,7 @@ export function addExpense(categoryId = activeCategories(app.store.state)[0].id,
       const funding = fund.read();
       const category = categoryName(app.store.state, input.categoryId);
       if (funding.payday) {
-        commit((d) => act.addDirectBill(d, input, funding), `${input.description.trim() || category} will be recorded when that pay is confirmed.`);
+        commit((d) => act.addDirectBill(d, input, funding), `${input.description.trim() || category} will be recorded ${funding.repeat ? 'each time' : 'when'} that pay is confirmed.`);
         return;
       }
       commit((d, today) => act.addExpense(d, { ...input, ...funding }, today), `Saved ${formatMoney(input.amount)} to ${category}.`);

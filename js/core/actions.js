@@ -4,9 +4,9 @@
 
 import { addDays, formatDate, formatMonth, isDate, maxDate, minDate, monthOf } from './dates.js';
 import { formatMoney, isAmount, sum } from './money.js';
-import { PAYDAY, normalizeSchedule, scheduleProblem } from './schedule.js';
+import { PAYDAY, halfDays, normalizeSchedule, scheduleProblem } from './schedule.js';
 import {
-  FAR_PAST, accountBalance, byId, clone, findOccurrence, findOwner, followedSources, indexOf, isCardBill, lastResolvedDate, occurrenceId,
+  FAR_PAST, accountBalance, byId, clone, findOccurrence, findOwner, followedSources, indexOf, isCardBill, lastResolvedDate, missedPaydays, occurrenceId,
   originalDates, originalDateOf, ownerIdOf, uid,
 } from './model.js';
 import { goalSaved } from './budget.js';
@@ -255,18 +255,27 @@ export function saveBill(draft, input) {
   return bill;
 }
 
-/** An expense that waits for income: once, from one payment, or with every payment from that one on. */
-export function addDirectBill(draft, input, { payday, every }) {
+/**
+ * An expense that waits for income: once, from one payment, or again and again from that one on.
+ * `repeat` is null, "every" for each payment, or "first" / "last" for one half of every month.
+ */
+export function addDirectBill(draft, input, { payday, repeat }) {
   const p = findOccurrence(draft, payday) ?? fail('That payment is no longer expected.');
+  const days = halfDays(p.segment.schedule);
+  if (['first', 'last'].includes(repeat) && !days) fail('Choose an income that arrives twice a month.');
+  let schedule = { freq: 'once', start: p.date };
+  if (repeat === EVERY) schedule = { freq: PAYDAY, start: p.original };
+  // Keep the day itself, so pay on the 30th goes back to the 30th after February.
+  else if (repeat) schedule = { freq: 'monthly', start: p.original, day: days[repeat === 'first' ? 0 : 1] };
   const bill = saveBill(draft, {
     name: String(input.description ?? '').trim() || byId(draft.categories, input.categoryId)?.name,
     kind: 'expense', categoryId: input.categoryId, accountId: input.accountId, reminderDays: draft.prefs.reminderDays, notes: '',
     amount: input.amount, variable: false,
-    schedule: { freq: every ? PAYDAY : 'once', start: every ? p.original : p.date, end: null },
-    funding: { sourceId: p.owner.id, rule: every ? EVERY : 'before' },
+    schedule: { ...schedule, end: null },
+    funding: { sourceId: p.owner.id, rule: repeat ?? 'before' },
   });
   // A payment that was moved may not be the latest one by its original date, so name it.
-  if (!every) fundOccurrence(draft, occurrenceId(bill.id, p.date), p.id);
+  if (!repeat) fundOccurrence(draft, occurrenceId(bill.id, p.date), p.id);
   return bill;
 }
 
@@ -360,6 +369,15 @@ export function saveIncomeSource(draft, input) {
   const clash = billsFundedBy(draft, source.id).find((bill) => !bill.archived && isWithheldBy(source, bill.name));
   if (clash) fail(`${clash.name} is already paid directly from this income. Remove one of them, or rename it if they are separate, so it is not counted twice.`);
   return source;
+}
+
+/** Start an income from an earlier payday in the month it began, so that month counts in full. */
+export function countFrom(draft, id, date) {
+  const source = requireItem(draft.incomeSources, id, 'That income source no longer exists.');
+  if (!missedPaydays(source).includes(date)) fail('That payday is already counted.');
+  const [first] = source.segments;
+  first.from = date;
+  first.schedule.start = date;
 }
 
 function receiptFields(draft, input, today) {

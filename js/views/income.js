@@ -1,12 +1,13 @@
 import { formatDate, formatMonth, monthOf } from '../core/dates.js';
 import { formatMoney, sum } from '../core/money.js';
-import { INCOME_TYPES, accountName, estimateIncome, inMonth, incomeInMonth, labelOf, nextOccurrences } from '../core/model.js';
+import { INCOME_TYPES, accountName, estimateIncome, inMonth, incomeInMonth, labelOf, missedPaydays, nextOccurrences } from '../core/model.js';
 import { awaitingConfirmation, monthSummary } from '../core/budget.js';
-import { isPaused } from '../core/actions.js';
-import { describeSchedule } from '../core/schedule.js';
+import { countFrom, isPaused } from '../core/actions.js';
+import { describeSchedule, nextScheduled } from '../core/schedule.js';
 import { ITEMS, RULES, VERIFIED_ON } from '../core/payroll.js';
+import { commit } from '../ui/context.js';
 import { h, icon } from '../ui/dom.js';
-import { EVERY, FUNDING_RULES, billsFundedBy, directItems, paidFrom, suggestDirect } from '../core/funding.js';
+import { EVERY, billsFundedBy, directItems, paidFrom, ruleName, suggestDirect } from '../core/funding.js';
 import { addExpense, changeOne, confirmReceipt, editReceipt, setSkipped } from '../ui/forms.js';
 import { billForm, breakdown, incomeForm } from '../ui/setup.js';
 import { linkExisting } from '../ui/funding.js';
@@ -23,7 +24,7 @@ export function income(ctx) {
 
   return [
     pageHead('Income', button('Add income', () => incomeForm(), { class: 'button primary', fk: 'add-income' })),
-    card({ class: 'summary' }, monthSwitcher(ctx), flow(s)),
+    card({ class: 'summary' }, monthSwitcher(ctx), flow(s), month === monthOf(today) && sources.map((x) => missedNote(x, month))),
     expected.length > 0 && card({ title: 'Expected payments' }, h('ul', { class: 'rows' }, expected.map((o) => expectedRow(state, o, today)))),
     receipts.length > 0 && card({ title: `Received in ${formatMonth(month)}` }, h('ul', { class: 'rows' }, receipts.map((tx) => receiptRow(state, tx)))),
     h('h2', { class: 'section-title' }, 'Income sources'),
@@ -53,6 +54,14 @@ function flow(s) {
       row('Goals', 'goals', { sign: -1 }),
       s.planned.gap > 0 && row('Not covered by pay', 'gap', { sign: -1 }),
       row('Remaining', 'remaining', { kind: 'sum total' })));
+}
+
+/** Says why a month counts only one payday, and offers to count the other. */
+function missedNote(source, month) {
+  const [date] = missedPaydays(source).filter((d) => monthOf(d) === month);
+  return date && h('div', { class: 'note' }, icon('info'), h('div', { class: 'stack' },
+    h('p', {}, `The ${formatDate(date, { year: false })} payday is not counted, because ${source.label} starts on ${formatDate(source.segments[0].schedule.start, { year: false })}.`),
+    button(`Count ${formatDate(date, { year: false })} too`, () => commit((d) => countFrom(d, source.id, date), `${formatDate(date)} added. Confirm it under Expected payments.`), { class: 'button small', fk: `count-${source.id}` })));
 }
 
 function expectedRow(state, o, today) {
@@ -89,12 +98,13 @@ const receiptRow = (state, tx) => h('li', {}, h('button', { type: 'button', clas
 function sourceCard({ state, today }, source) {
   const next = nextOccurrences(state, source, today)[0];
   const segment = next?.segment ?? source.segments.at(-1);
-  const shown = next ?? { date: segment.schedule.start, original: segment.schedule.start };
+  const first = nextScheduled(segment.schedule);
+  const shown = next ?? { date: first, original: first };
   const type = source.type === 'custom' && source.customType ? source.customType : labelOf(INCOME_TYPES, source.type);
   return h('li', { class: 'card' },
     h('div', { class: 'card-head' }, h('h3', {}, source.label), h('span', { class: 'tags' }, isPaused(source) && tag('Paused'), tag(type))),
     h('p', { class: 'row-sub' }, describeSchedule(segment.schedule)),
-    breakdown({ ...segment, amount: next?.amount ?? segment.amount }, shown.date, next ? `Estimate for ${formatDate(next.date)}` : null, shown.original),
+    breakdown(segment, { date: shown.date, original: shown.original, gross: next?.amount, title: next && `Estimate for ${formatDate(next.date)}` }),
     source.notes && h('p', { class: 'row-sub' }, source.notes),
     directList(state, source, today),
     h('div', { class: 'button-row' }, button('Edit', () => incomeForm(source), { class: 'button small', fk: `edit-${source.id}`, 'aria-label': `Edit ${source.label}` })));
@@ -110,7 +120,7 @@ function directList(state, source, today) {
       ? h('ul', { class: 'rows' }, bills.map((b) => {
         const segment = nextOccurrences(state, b, today)[0]?.segment ?? b.segments.at(-1);
         const rule = segment.funding?.sourceId === source.id ? segment.funding.rule : null;
-        const when = rule === EVERY ? 'Every payment' : `${describeSchedule(segment.schedule)}. ${rule ? FUNDING_RULES.find(([key]) => key === rule)[1] : 'One time only'}`;
+        const when = rule === EVERY ? 'Every payment' : `${describeSchedule(segment.schedule)}. ${rule ? ruleName(source, rule) : 'One time only'}`;
         return h('li', {}, h('button', { type: 'button', class: 'row', fk: `direct-${source.id}-${b.id}`, onclick: () => billForm(b) },
           h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, b.name, short.has(b.id) && tag('Not covered', 'overdue')), h('span', { class: 'row-sub' }, when)), money(segment.amount)));
       }))
