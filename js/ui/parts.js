@@ -2,7 +2,7 @@
 
 import { addMonths, formatDate, formatDay, formatMonth, monthOf, timeUntil } from '../core/dates.js';
 import { formatMoney } from '../core/money.js';
-import { ACCOUNT_TYPES, STATUS_LABELS, accountName, activeAccounts, billStatus, byId, categoryName, labelOf } from '../core/model.js';
+import { STATUS_LABELS, accountName, accountType, activeAccounts, billStatus, byId, categoryName } from '../core/model.js';
 import { h, hasIcon, icon, select } from './dom.js';
 import { EVERY, coverageOf, isDirect, ruleName } from '../core/funding.js';
 import { changeOne, editExpense, editPayment, markPaid } from './forms.js';
@@ -100,5 +100,4 @@ export function categorySelect(state, name, value) {
   const options = state.categories.filter((c) => !c.archived || c.id === value).map((c) => [c.id, c.archived ? `${c.name} (archived)` : c.name]);
   return select(name, options, value);
 }
-export const accountType = (account) => (account.type === 'custom' && account.customType ? account.customType : labelOf(ACCOUNT_TYPES, account.type));
-export { categoryName };
+export { accountType, categoryName };

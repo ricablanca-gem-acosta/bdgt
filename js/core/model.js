@@ -118,6 +118,7 @@ export const inMonth = (state, month) => indexOf(state).txByMonth.get(month) ?? 
 export const categoryName = (state, id) => byId(state.categories, id)?.name ?? 'Unknown category';
 export const accountName = (state, id) => (id ? byId(state.accounts, id)?.name ?? 'Unknown account' : 'Unspecified');
 export const activeCategories = (state) => state.categories.filter((c) => !c.archived);
+export const accountType = (account) => (account.type === 'custom' && account.customType ? account.customType : labelOf(ACCOUNT_TYPES, account.type));
 export const activeAccounts = (state) => state.accounts.filter((a) => !a.archived);
 
 // ------------------------------------------------------------ occurrences

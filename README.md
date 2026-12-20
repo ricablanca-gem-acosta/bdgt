@@ -86,6 +86,14 @@ An expense or bill is normally paid from the shared budget. Set **Fund from** to
 - Each percentage names what it is a share of, such as "30% of spending".
 - Bands thinner than one pixel get a hairline so they stay visible. The table under the diagram lists every amount.
 
+## Text for an AI assistant
+
+**Settings → Ask an AI assistant → Create text** turns the household's figures into text to paste into an AI assistant. It asks for a short, pointed summary and specific advice.
+
+- BDGT only copies the text. It never sends it. Once pasted, the AI service can read it and may keep it, so the text is shown first and can be edited.
+- It covers this month, past months, spending by category, bills, goals, balances and a 12-month outlook. The amounts match the app, and it lists what is missing.
+- Income is combined. Names of income sources and accounts, expense descriptions and notes are left out. Names of categories, bills, goals and deductions are included.
+
 ## Philippine payroll preset
 
 The preset estimates employee deductions on a gross salary. Every line can be switched off or overridden. The rules are in [`js/core/payroll.js`](js/core/payroll.js) and were checked against these publications on December 20, 2026.
@@ -111,7 +119,7 @@ Not covered: year-end tax adjustment, the 13th-month exemption, supplementary pa
 
 | Path | Contents |
 | --- | --- |
-| `js/core/` | Money, dates, schedules, payroll, direct expenses, budget, money flow and its geometry, simulator, backups and storage. No page code. |
+| `js/core/` | Money, dates, schedules, payroll, direct expenses, budget, money flow and its geometry, simulator, text for AI assistants, backups and storage. No page code. |
 | `js/ui/` | Form, chart, diagram and layout helpers |
 | `js/views/` | One file per view |
 | `tests/` | Tests for `js/core/` |

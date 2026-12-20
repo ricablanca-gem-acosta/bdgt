@@ -344,6 +344,7 @@ select { appearance: none; -webkit-appearance: none; padding-right: 34px; text-o
 input[type=date] { appearance: none; -webkit-appearance: none; }
 input::-webkit-date-and-time-value { text-align: left; }
 textarea { resize: vertical; }
+.long-text { min-height: max(220px, 45dvh); overflow-wrap: anywhere; }
 ::placeholder { color: var(--muted); opacity: 0.75; }
 [aria-invalid] { border-color: var(--bad) !important; outline: 2px solid var(--bad); outline-offset: 0; }
 .money-input { font-variant-numeric: tabular-nums; }

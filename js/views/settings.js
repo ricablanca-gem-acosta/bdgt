@@ -1,5 +1,6 @@
 import { formatDate, todayKey } from '../core/dates.js';
 import { archiveCategory, moveCategory } from '../core/actions.js';
+import { adviceText, hasFigures } from '../core/advice.js';
 import { exportDocument, readBackup, summarize } from '../core/backup.js';
 import { app, commit } from '../ui/context.js';
 import { confirmAction, field, h, icon, openForm, toast } from '../ui/dom.js';
@@ -23,6 +24,11 @@ export function settings({ state }) {
         button('Export JSON', exportData, { class: 'button primary', fk: 'export' }),
         button('Import JSON', () => file.click(), { fk: 'import' }), file),
       h('p', { class: 'hint' }, 'The file is a portable copy of your finances in plain text. Keep it somewhere private.')),
+    card({ title: 'Ask an AI assistant' },
+      h('p', {}, 'Turn your figures into text you can paste into an AI assistant. It asks for a short summary and specific advice on your budget, bills, goals and the year ahead.'),
+      hasFigures(state)
+        ? h('div', { class: 'button-row' }, button('Create text', adviceForm, { fk: 'advice' }))
+        : h('p', { class: 'hint' }, 'Add your income, bills or a few expenses first.')),
     card({ title: 'Categories', aside: button('Add category', () => categoryForm(), { class: 'button small', fk: 'add-category' }) },
       h('ul', { class: 'rows' }, active.map((c, i) => h('li', { class: 'row static' },
         categoryMark(c), h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, c.name)),
@@ -38,6 +44,43 @@ export function settings({ state }) {
       field('Remind me about new bills', reminder, { hint: 'Each bill can have its own setting. Reminders appear on Home when BDGT is open.' })),
     card({ title: 'Currency' }, h('p', {}, 'Philippine peso (₱), exact to the centavo.')),
   ];
+}
+
+/** The text is shown before anything is copied, and can be changed. BDGT never sends it anywhere. */
+function adviceForm() {
+  const text = h('textarea', { name: 'advice', class: 'long-text', value: adviceText(app.store.state, app.today), spellcheck: 'false' });
+  const failed = h('p', { class: 'form-error', role: 'alert', hidden: true }, 'This browser did not allow copying. The text is selected, so copy it from the menu or with the keyboard.');
+  openForm({
+    title: 'Text for an AI assistant',
+    submitLabel: 'Copy',
+    wide: true,
+    body: [
+      h('p', { class: 'note warn' }, icon('alert'), h('span', {}, 'BDGT does not send this anywhere. Once you paste it, the AI service you choose can read it and may keep it.')),
+      h('p', { class: 'hint' }, 'It includes your totals and the names of your categories, bills, goals and deductions. It leaves out account and income source names, expense descriptions and notes.'),
+      failed,
+      field('Text to copy', text, { hint: 'You can change or remove anything before copying.' }),
+    ],
+    onSubmit(form, close) {
+      copy(text).then((copied) => {
+        failed.hidden = copied;
+        if (!copied) return;
+        close();
+        toast('Copied. Paste it into your AI assistant.');
+      });
+      return false;
+    },
+  });
+}
+async function copy(control) {
+  try {
+    await navigator.clipboard.writeText(control.value);
+    return true;
+  } catch {
+    // Older browsers, and pages opened without HTTPS, only allow copying a selection.
+    control.focus();
+    control.select();
+    return document.execCommand('copy');
+  }
 }
 
 const archive = (c, on) => commit((d) => archiveCategory(d, c.id, on), `${c.name} ${on ? 'archived. Past entries keep it' : 'restored'}.`);
