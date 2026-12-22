@@ -43,7 +43,7 @@ Rules:
 
 /** Whether there is anything worth asking about yet. */
 export const hasFigures = (state) =>
-  [state.transactions, state.incomeSources, state.bills, state.goals].some((list) => list.length > 0) || Object.keys(state.plans.base).length > 0;
+  [state.transactions, state.incomeSources, state.bills, state.goals].some((list) => list.length > 0) || [state.plans.base, state.plans.starts].some((plans) => Object.keys(plans).length > 0);
 
 const peso = (centavos) => formatMoney(centavos).replace('−', '-');
 /** A typed name on one line, without the character that separates table cells. */
@@ -209,7 +209,8 @@ function goals(state, today) {
   return open.length > 0 && table(['Goal', 'Priority', 'Status', 'Target', 'Saved', 'Planned each month', 'Target date', 'Needed each month', 'Estimated completion'], open.map((goal) => {
     const s = goalStatus(state, goal, today);
     return [
-      plain(goal.name), labelOf(PRIORITIES, goal.priority), labelOf(GOAL_STATUSES, goal.status), peso(goal.target), peso(s.saved), peso(goal.monthly),
+      plain(goal.name), labelOf(PRIORITIES, goal.priority), labelOf(GOAL_STATUSES, goal.status), peso(goal.target), peso(s.saved),
+      `${peso(goal.monthly)}${goal.start && goal.start > monthOf(today) ? ` from ${formatMonth(goal.start)}` : ''}`,
       goal.targetDate ? `${formatDate(goal.targetDate)}${s.deadline === 'past' ? ', already passed' : ''}` : 'None',
       s.needed === null ? 'None' : `${peso(s.needed)}${goal.status === 'active' && goal.monthly < s.needed ? ', more than planned' : ''}`,
       s.completion ? formatMonth(s.completion) : goal.status === 'active' && !goal.monthly && !s.reached ? 'Unknown, no monthly amount set' : s.completionNote,

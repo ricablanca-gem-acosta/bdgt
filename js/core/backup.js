@@ -133,6 +133,7 @@ export function validateState(state) {
     check(money(g.target, 1), `${at}: the target must be more than zero.`);
     check(money(g.starting) && money(g.monthly), `${at}: invalid savings amounts.`);
     check(g.targetDate === null || isDate(g.targetDate), `${at}: invalid target date.`);
+    check(g.start === null || isMonth(g.start), `${at}: invalid start month.`);
     check([1, 2, 3].includes(g.priority) && oneOf(GOAL_STATUSES, g.status) && isText(g.notes), `${at}: invalid priority or status.`);
     check(account(g.accountId), `${at}: links to an account that does not exist.`);
   });
@@ -215,6 +216,12 @@ export function validateState(state) {
     for (const [month, plan] of Object.entries(state.plans.months)) {
       check(isMonth(month), 'A monthly plan has an invalid month.');
       checkPlan(plan, `Plan for ${month}`);
+    }
+  }
+  if (check(isObject(state.plans.starts), 'Plan changes are invalid.')) {
+    for (const [month, plan] of Object.entries(state.plans.starts)) {
+      check(isMonth(month), 'A plan change has an invalid month.');
+      checkPlan(plan, `Plan change from ${month}`);
     }
   }
 

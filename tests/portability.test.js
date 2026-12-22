@@ -108,7 +108,30 @@ describe('JSON backup', () => {
     const text = exportDocument(fullHousehold());
     ok(/not valid JSON/.test(readBackup(text.slice(0, -20)).errors[0]));
     ok(/not a BDGT backup/.test(readBackup('{"hello":1}').errors[0]));
-    ok(/version 4/.test(readBackup(text.replace('"version": 3', '"version": 4')).errors[0]));
+    ok(/version 5/.test(readBackup(text.replace('"version": 4', '"version": 5')).errors[0]));
+  });
+  test('plans and goals saved before version 4 apply exactly as before', () => {
+    const s = household();
+    act.setPlan(s, null, 'cat_food', { planned: P(9000), limit: P(10000) });
+    act.setPlan(s, '2026-12', 'cat_food', { planned: P(12000), limit: null });
+    const g = goal(s, { monthly: P(2000) });
+    const old = JSON.parse(exportDocument(s));
+    old.version = 3;
+    old.data.version = 3;
+    delete old.data.plans.starts;
+    delete old.data.goals[0].start;
+    const storage = fakeStorage({ [STORAGE_KEY]: JSON.stringify(old.data) });
+    const inOrder = (value) => JSON.parse(JSON.stringify(value, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v)));
+    for (const state of [createStore(storage).state, readBackup(JSON.stringify(old)).state]) {
+      equal(inOrder(state), inOrder(s));
+      for (const month of ['2026-01', '2026-06', '2026-12']) equal(monthSummary(state, month, TODAY).planned, monthSummary(s, month, TODAY).planned);
+    }
+    equal(g.start, null);
+    const harmed = (change) => { const doc = JSON.parse(exportDocument(s)); change(doc.data); return readBackup(JSON.stringify(doc)).errors[0] ?? ''; };
+    ok(/invalid start month/.test(harmed((d) => { d.goals[0].start = 'soon'; })));
+    ok(/plan change has an invalid month/.test(harmed((d) => { d.plans.starts['2026-13'] = {}; })));
+    ok(/plans for a category that does not exist/.test(harmed((d) => { d.plans.starts['2026-09'] = { cat_gone: { planned: P(1), limit: null } }; })));
+    ok(/Plan changes are invalid/.test(harmed((d) => { delete d.plans.starts; })));
   });
   test('deductions saved before version 3 stop doubling, and receipts keep their amounts', () => {
     const s = household();

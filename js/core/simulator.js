@@ -4,7 +4,7 @@
 import { addMonths, diffMonths, monthOf } from './dates.js';
 import { sum } from './money.js';
 import { byId, estimateIncome, isCardBill } from './model.js';
-import { goalForecast, goalRemaining, monthSummary } from './budget.js';
+import { contributesIn, goalForecast, goalRemaining, monthSummary } from './budget.js';
 import { allocate } from './funding.js';
 
 export const HORIZONS = [3, 6, 12, 24, 36];
@@ -53,7 +53,8 @@ export function runScenario(state, scenario, today) {
   const goals = state.goals.map((goal) => {
     const changes = of('goal').filter((c) => c.targetId === goal.id);
     const usual = goal.status === 'active' ? goal.monthly : 0;
-    const monthlyFor = (month) => lastOf(changes.filter((c) => coversMonth(c, month)))?.amount ?? usual;
+    // A change the person tries wins, even before the goal's own start month.
+    const monthlyFor = (month) => lastOf(changes.filter((c) => coversMonth(c, month)))?.amount ?? (contributesIn(goal, month) ? usual : 0);
     const rows = goalForecast(state, { ...goal, status: 'active' }, today, Math.max(reach, GOAL_SEARCH_MONTHS), monthlyFor);
     const done = goalRemaining(state, goal) === 0 ? current : rows.find((r) => r.remaining === 0)?.month ?? null;
     return { id: goal.id, name: goal.name, reached: goalRemaining(state, goal) === 0, completion: done, rows };

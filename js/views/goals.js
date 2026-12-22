@@ -34,7 +34,7 @@ function goalCard({ state, today }, goal) {
     bar,
     h('p', { class: 'row-sub' }, s.reached ? `${percent}%. Target reached.` : `${percent}%. ${formatMoney(s.remaining)} to go.`),
     h('dl', { class: 'facts' },
-      fact('Planned each month', goal.monthly ? formatMoney(goal.monthly) : 'None'),
+      fact('Planned each month', goal.monthly ? `${formatMoney(goal.monthly)}${goal.start && goal.start > monthOf(today) ? ` from ${formatMonth(goal.start, { short: true })}` : ''}` : 'None'),
       fact('Estimated completion', s.completion ? formatMonth(s.completion) : s.completionNote),
       goal.targetDate && fact('Target date', formatDate(goal.targetDate)),
       s.needed !== null && fact('Needed each month', formatMoney(s.needed)),

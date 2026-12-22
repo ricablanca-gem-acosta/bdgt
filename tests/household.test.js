@@ -1,7 +1,8 @@
 import { describe, equal, ok, test, throws } from './harness.js';
 import * as act from '../js/core/actions.js';
 import { accountBalance, billAlerts, billStatus, clone, findOccurrence, nextOccurrences, occurrenceId, occurrencesOf, seal } from '../js/core/model.js';
-import { awaitingConfirmation, everydayRows, expenses, goalForecast, goalStatus, limitWarnings, monthSummary } from '../js/core/budget.js';
+import { awaitingConfirmation, everydayRows, expenses, goalForecast, goalStatus, limitWarnings, monthSummary, planChanges, planFor } from '../js/core/budget.js';
+import { runScenario, newScenario } from '../js/core/simulator.js';
 import { P, TODAY, account, bill, fakeStorage, goal, household, income, monthly, once, spend } from './fixtures.js';
 import { createStore, STORAGE_KEY } from '../js/core/store.js';
 
@@ -323,6 +324,36 @@ describe('Monthly plan', () => {
     act.clearMonthPlan(s, '2026-12', '*');
     equal(s.plans.months, {});
   });
+  test('a plan can change from a chosen month without rewriting earlier months', () => {
+    const s = household();
+    const planned = (month) => planFor(s, 'cat_food', month).planned;
+    const from = (month, amount, limit = null) => act.setPlanFrom(s, month, 'cat_food', { planned: amount, limit });
+    plan(s, 'cat_food', P(9000));
+    from('2026-08', P(10000));
+    equal(['2026-01', '2026-07', '2026-08', '2027-05'].map(planned), [P(9000), P(9000), P(10000), P(10000)]);
+    equal(planFor(s, 'cat_food', '2026-08').from, '2026-08');
+    from('2026-10', null);
+    equal(['2026-09', '2026-10', '2026-11'].map(planned), [P(10000), null, null], 'a plan can stop');
+    equal(planChanges(s, 'cat_food', '2026-06').map((c) => c.month), ['2026-08', '2026-10']);
+
+    from('2026-07', P(9500));
+    equal(['2026-06', '2026-07', '2026-10'].map(planned), [P(9000), P(9500), P(9500)], 'later changes give way');
+    equal(Object.keys(s.plans.starts), ['2026-07']);
+    from('2026-09', P(9500));
+    equal(Object.keys(s.plans.starts), ['2026-07'], 'the same amount again is no change');
+    plan(s, 'cat_food', P(1), null, '2026-08');
+    from('2026-08', P(8000));
+    equal(['2026-07', '2026-08', '2026-09'].map(planned), [P(9500), P(1), P(8000)], 'a month with its own plan keeps it');
+    act.clearPlanStart(s, '2026-08', 'cat_food');
+    equal(planned('2026-09'), P(9500), 'undoing a change goes back to the plan before it');
+
+    from(null, P(7000));
+    equal([s.plans.starts, planned('2026-01'), planned('2026-08')], [{}, P(7000), P(1)], 'all months, earlier ones too');
+    const later = household();
+    act.setPlanFrom(later, '2026-09', '*', { planned: P(5000), limit: null });
+    equal([monthSummary(later, '2026-06', TODAY).planned.everyday, monthSummary(later, '2026-09', TODAY).planned.everyday], [0, P(5000)], 'no plan before it starts');
+    throws(() => act.setPlanFrom(s, '2026-13', 'cat_food', { planned: P(1), limit: null }), /valid month/);
+  });
 });
 
 describe('Goals', () => {
@@ -363,6 +394,22 @@ describe('Goals', () => {
     ok(/Add a monthly/.test(at({}).completionNote));
     const reached = at({ starting: P(2000), targetDate: '2026-01-01' });
     equal([reached.reached, reached.remaining, reached.progress, reached.deadline], [true, 0, 1, null]);
+  });
+  test('contributions can start in a later month', () => {
+    const s = household();
+    const g = goal(s, { target: P(2500), monthly: P(1000), start: '2026-09', targetDate: '2026-12-31' });
+    equal(goalForecast(s, g, TODAY, 6).map((r) => r.amount), [0, 0, 0, P(1000), P(1000), P(500)]);
+    const status = goalStatus(s, g, TODAY);
+    equal([status.completion, status.needed], ['2026-11', P(625)], 'four saving months, September to December');
+    equal(['2026-06', '2026-08', '2026-09'].map((m) => monthSummary(s, m, TODAY).planned.goals), [0, 0, P(1000)]);
+    equal(runScenario(s, { ...newScenario(TODAY), horizon: 6 }, TODAY).rows.map((r) => r.goals), [0, 0, 0, P(1000), P(1000), P(500)]);
+    const tried = { ...newScenario(TODAY), horizon: 6, changes: [{ id: 'c1', type: 'goal', amount: P(500), from: '2026-07-01', to: null, targetId: g.id, note: '' }] };
+    equal(runScenario(s, tried, TODAY).rows.map((r) => r.goals), [0, P(500), P(500), P(500), P(500), P(500)], 'a tried change wins');
+
+    const started = goal(s, { target: P(2500), monthly: P(1000), start: '2026-03' });
+    equal(goalForecast(s, started, TODAY, 3).map((r) => r.amount), [P(1000), P(1000), P(500)], 'a start in the past changes nothing ahead');
+    equal(goalForecast(s, goal(s, { target: P(2500), monthly: P(1000) }), TODAY, 1)[0].amount, P(1000), 'older goals have no start month');
+    throws(() => goal(s, { start: '2026-09', targetDate: '2026-08-31' }), /before contributions start/);
   });
   test('paused goals are not forecast', () => {
     const s = household();

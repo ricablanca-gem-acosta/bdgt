@@ -2,14 +2,14 @@
 // UserError with a plain message when the change is not allowed. The store discards the
 // draft on any error, so a rejected change leaves everything as it was.
 
-import { addDays, formatDate, formatMonth, isDate, maxDate, minDate, monthOf } from './dates.js';
+import { addDays, addMonths, formatDate, formatMonth, isDate, isMonth, maxDate, minDate, monthOf } from './dates.js';
 import { formatMoney, isAmount, sum } from './money.js';
 import { PAYDAY, halfDays, normalizeSchedule, scheduleProblem } from './schedule.js';
 import {
   FAR_PAST, accountBalance, byId, clone, findOccurrence, findOwner, followedSources, indexOf, isCardBill, lastResolvedDate, missedPaydays, occurrenceId,
   originalDates, originalDateOf, ownerIdOf, uid,
 } from './model.js';
-import { goalSaved } from './budget.js';
+import { goalSaved, usualPlan } from './budget.js';
 import { EACH_PAYDAY } from './payroll.js';
 import {
   EVERY, FUNDING_RULES, SHARED, alreadyWithheld, billsFundedBy, directItems, fundingOf, isWithheldBy, nextPayday, paidFrom, roomIn, suggestDirect,
@@ -542,11 +542,13 @@ export function saveGoal(draft, input) {
     starting: isAmount(input.starting) ? input.starting : fail('Enter valid starting savings.'),
     monthly: isAmount(input.monthly) ? input.monthly : fail('Enter a valid monthly contribution.'),
     targetDate: input.targetDate ? (isDate(input.targetDate) ? input.targetDate : fail('Enter a valid target date.')) : null,
+    start: input.start ? (isMonth(input.start) ? input.start : fail('Choose a valid start month.')) : null,
     priority: input.priority,
     status: input.status,
     accountId: requireAccount(draft, input.accountId),
     notes: String(input.notes ?? '').trim(),
   };
+  if (fields.start && fields.targetDate && monthOf(fields.targetDate) < fields.start) fail(`The target date is before contributions start in ${formatMonth(fields.start)}.`);
   if (input.id) return Object.assign(requireItem(draft.goals, input.id, 'That goal no longer exists.'), fields);
   const goal = { id: uid('goal'), ...fields };
   draft.goals.push(goal);
@@ -615,6 +617,29 @@ export function setPlan(draft, month, categoryId, { planned, limit }) {
   } else {
     draft.plans.base[categoryId] = { planned, limit };
   }
+}
+/**
+ * Change a plan from one month on. Earlier months keep the plan they had, and a change that was
+ * set to start later gives way to this one. Plans for a single month stay as they are.
+ * Without a month, the plan is for every month, earlier ones included.
+ */
+export function setPlanFrom(draft, from, categoryId, values) {
+  for (const value of [values.planned, values.limit]) if (value !== null && !isAmount(value)) fail('Enter a valid amount, or leave it blank.');
+  if (from !== null && !isMonth(from)) fail('Choose a valid month.');
+  for (const month of Object.keys(draft.plans.starts)) if (from === null || month >= from) clearPlanStart(draft, month, categoryId);
+  if (from === null) return setPlan(draft, null, categoryId, values);
+  const before = usualPlan(draft, categoryId, addMonths(from, -1));
+  if (before.planned === values.planned && before.limit === values.limit) return undefined; // nothing changes from here on
+  draft.plans.starts[from] ??= {};
+  draft.plans.starts[from][categoryId] = { planned: values.planned, limit: values.limit };
+  return undefined;
+}
+/** Undo a change, so the months it covered follow the plan before it again. */
+export function clearPlanStart(draft, month, categoryId) {
+  const plan = draft.plans.starts[month];
+  if (!plan) return;
+  delete plan[categoryId];
+  if (!Object.keys(plan).length) delete draft.plans.starts[month];
 }
 export function clearMonthPlan(draft, month, categoryId) {
   const plan = draft.plans.months[month];

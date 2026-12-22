@@ -1,7 +1,7 @@
 import { formatMonth } from '../core/dates.js';
 import { formatMoney } from '../core/money.js';
 import { UNPLANNED } from '../core/model.js';
-import { limitWarnings, monthSummary, planFor } from '../core/budget.js';
+import { limitWarnings, monthSummary, planChanges, planFor } from '../core/budget.js';
 import { h, icon } from '../ui/dom.js';
 import { planForm } from '../ui/setup.js';
 import { card, link, money, monthSwitcher, pageHead, tag } from '../ui/parts.js';
@@ -36,7 +36,8 @@ export function plan(ctx) {
 }
 
 function planRow(state, month, category, row, limit) {
-  const { planned, overridden } = planFor(state, category.id, month);
+  const { planned, overridden, from } = planFor(state, category.id, month);
+  const next = planChanges(state, category.id, month)[0];
   const used = planned && row ? Math.min(1, row.actual / planned) : 0;
   const bar = h('span', { class: `progress thin ${row?.over ? 'over' : ''}`, 'aria-hidden': 'true' }, h('span'));
   bar.firstChild.style.width = `${used * 100}%`;
@@ -45,9 +46,10 @@ function planRow(state, month, category, row, limit) {
     : row.over ? `${formatMoney(row.actual)} spent, ${formatMoney(row.over)} over plan` : `${formatMoney(row.actual)} spent, ${formatMoney(row.left)} left`;
   return h('li', {}, h('button', { type: 'button', class: 'row plan-row', fk: `plan-${category.id}`, onclick: () => planForm(category.id, month) },
     h('span', { class: 'row-main' },
-      h('span', { class: 'row-title' }, category.name, overridden && tag(`${formatMonth(month, { short: true })} only`)),
+      h('span', { class: 'row-title' }, category.name, overridden ? tag(`${formatMonth(month, { short: true })} only`) : from === month && tag(`New from ${formatMonth(month, { short: true })}`)),
       planned !== null && bar,
       h('span', { class: 'row-sub' }, status),
+      next && h('span', { class: 'row-sub' }, next.planned === null ? `No plan from ${formatMonth(next.month)}` : `${formatMoney(next.planned)} from ${formatMonth(next.month)}`),
       limit && h('span', { class: `row-sub limit ${limit.level}` }, limit.level !== 'ok' && icon('alert', 'icon small'),
         limit.level === 'over' ? `Over the ${formatMoney(limit.limit)} limit: ${formatMoney(limit.spent)} with bills` : `${formatMoney(limit.spent)} of the ${formatMoney(limit.limit)} limit used`)),
     h('span', { class: 'plan-amount' }, planned === null ? h('span', { class: 'link' }, 'Set') : money(planned))));

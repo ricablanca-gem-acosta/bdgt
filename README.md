@@ -11,6 +11,7 @@ It is a static site: plain HTML, CSS and JavaScript modules, with no build step,
 - The backup is plain text. Keep it somewhere private.
 - Backups from before direct expenses still import, and everything in them is treated as shared. Data saved by this version cannot be opened by an older copy of BDGT.
 - Before data version 3, a fixed deduction was taken in full on every payday. Older data is corrected when it opens. Confirmed receipts keep their amounts.
+- Data version 4 added start months to plans and goals. Plans and goals saved earlier keep applying to every month, as before.
 - On `https://<user>.github.io/<repository>/`, every project site of the same GitHub user shares one browser storage area. Only publish BDGT next to sites you trust, or give it its own domain.
 
 ## Run it locally
@@ -58,6 +59,8 @@ Push changes to `main` to publish updates. All links are relative and views live
 - Overdue bills from earlier months are carried into the current projection. Expected income from earlier months is not, until you confirm it arrived.
 - Paying a credit card is a transfer. The purchases were already counted as spending, so a balance owed from before you started using BDGT is never counted as spending.
 - A category limit only warns. It covers all spending in the category, including bills.
+- A plan can change from any month. Earlier months keep the plan they had, a later change is replaced, and a month with its own plan keeps it. Choosing **Every month, earlier ones too** applies the plan to all months.
+- A goal's monthly contribution starts in the month you choose. New goals start in the current month. Months before the start plan nothing for that goal, and the completion date and amount needed each month count from the start.
 - Simulator scenarios never change real data. There is no "apply" action.
 
 ## Expenses paid directly from income

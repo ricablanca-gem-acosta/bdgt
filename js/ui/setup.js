@@ -1,14 +1,14 @@
 // Forms that describe the household: bills, income sources, accounts, goals, categories and plans.
 
 import * as act from '../core/actions.js';
-import { formatDate, formatMonth, monthOf, monthStart } from '../core/dates.js';
-import { amountToInput, formatPercent, parsePercent } from '../core/money.js';
+import { addMonths, formatDate, formatMonth, monthOf, monthStart } from '../core/dates.js';
+import { amountToInput, formatMoney, formatPercent, parsePercent } from '../core/money.js';
 import {
   ACCOUNT_TYPES, GOAL_STATUSES, INCOME_TYPES, PRIORITIES, UNPLANNED, activeCategories, byId, categoryName, nextOccurrences, occurrenceId, uid,
 } from '../core/model.js';
 import { FREQUENCIES, PAYDAY, UNITS, normalizeSchedule, nextScheduled, perMonth, scheduleProblem } from '../core/schedule.js';
 import { DEDUCTION_TIMINGS, ITEMS, TIMINGS, defaultPreset, estimateDeductions, estimateMonth } from '../core/payroll.js';
-import { planFor } from '../core/budget.js';
+import { planChanges, planFor, usualPlan } from '../core/budget.js';
 import { app, commit } from './context.js';
 import { FieldError, checkbox, confirmAction, dateInput, field, h, icon, moneyInput, notesInput, numberInput, openForm, radios, readMoney, select, textInput } from './dom.js';
 import { accountSelect, categorySelect, disclosure, money } from './parts.js';
@@ -414,8 +414,18 @@ export function accountForm(account = null) {
 
 // ------------------------------------------------------------------ goals
 
+/** Months around one month, for choosing when something starts. Any month already in use is kept. */
+function monthChoices(center, { before, after, keep = [] }) {
+  const months = new Set(keep.filter(Boolean));
+  for (let i = -before; i <= after; i++) months.add(addMonths(center, i));
+  return [...months].sort().map((m) => [m, formatMonth(m)]);
+}
+
 export function goalForm(goal = null) {
   const { state } = app.store;
+  const current = monthOf(app.today);
+  // Goals saved before start months existed have none, and keep saving every month until changed.
+  const starts = [...(goal && goal.start === null ? [['', 'Already started']] : []), ...monthChoices(current, { before: 12, after: 36, keep: [goal?.start] })];
   openForm({
     title: goal ? 'Edit goal' : 'Add goal',
     body: [
@@ -425,8 +435,9 @@ export function goalForm(goal = null) {
         field('Already saved (optional)', moneyInput('starting', goal?.starting || null), { hint: 'Counts toward progress only, not this month’s budget.' })),
       h('div', { class: 'two' },
         field('Planned each month (optional)', moneyInput('monthly', goal?.monthly || null)),
-        field('Target date (optional)', dateInput('targetDate', goal?.targetDate))),
-      h('div', { class: 'two' }, field('Priority', select('priority', PRIORITIES, String(goal?.priority ?? 2))), field('Status', select('status', GOAL_STATUSES, goal?.status ?? 'active'))),
+        field('Contributions start in', select('start', starts, goal ? goal.start ?? '' : current), { hint: 'Earlier months plan nothing for this goal.' })),
+      h('div', { class: 'two' }, field('Target date (optional)', dateInput('targetDate', goal?.targetDate)), field('Priority', select('priority', PRIORITIES, String(goal?.priority ?? 2)))),
+      field('Status', select('status', GOAL_STATUSES, goal?.status ?? 'active')),
       field('Linked account (optional)', accountSelect(state, 'account', goal?.accountId), { hint: 'Used to fill in contributions. Its balance is not counted as goal savings.' }),
       field('Notes (optional)', notesInput('notes', goal?.notes)),
     ],
@@ -438,7 +449,7 @@ export function goalForm(goal = null) {
         target: readMoney(el.target, 'Enter a target greater than zero.', { min: 1 }),
         starting: readMoney(el.starting, 'Enter a valid amount, or leave it blank.', { optional: true }) ?? 0,
         monthly: readMoney(el.monthly, 'Enter a valid amount, or leave it blank.', { optional: true }) ?? 0,
-        targetDate: el.targetDate.value || null, priority: Number(el.priority.value), status: el.status.value, accountId: el.account.value || null, notes: el.notes.value,
+        targetDate: el.targetDate.value || null, start: el.start.value || null, priority: Number(el.priority.value), status: el.status.value, accountId: el.account.value || null, notes: el.notes.value,
       };
       commit((d) => act.saveGoal(d, input), goal ? `${input.name} updated.` : `${input.name} added.`);
     },
@@ -464,7 +475,28 @@ export function planForm(categoryId, month) {
   const isRest = categoryId === UNPLANNED;
   const name = isRest ? 'Everything else' : categoryName(state, categoryId);
   const plan = planFor(state, categoryId, month);
-  openForm({
+  const from = select('from', [['', 'Every month, earlier ones too'], ...monthChoices(month, { before: 24, after: 24, keep: [plan.from] })], month);
+  const effect = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const fromField = field('Starting in', from);
+  fromField.append(effect);
+  const amount = (p) => (p.planned === null ? 'no plan' : formatMoney(p.planned));
+  /** Says what happens to the months around the change, before it is saved. */
+  function explain() {
+    const scope = fromField.closest('form')?.elements.scope?.value ?? (plan.overridden ? 'month' : 'from');
+    fromField.hidden = scope === 'month';
+    const start = from.value;
+    if (!start) {
+      effect.textContent = 'Every month uses this, unless it has a plan of its own.';
+      return;
+    }
+    const later = planChanges(state, categoryId, start).map((c) => formatMonth(c.month));
+    effect.textContent = [
+      `Months before ${formatMonth(start)} keep ${amount(usualPlan(state, categoryId, addMonths(start, -1)))}.`,
+      later.length && `This replaces the change set for ${later.join(' and ')}.`,
+    ].filter(Boolean).join(' ');
+  }
+  from.addEventListener('change', explain);
+  const form = openForm({
     title: `Plan for ${name}`,
     body: [
       field('Planned everyday spending', moneyInput('planned', plan.planned, { 'data-first': true }), {
@@ -472,7 +504,8 @@ export function planForm(categoryId, month) {
         hint: isRest ? 'Covers spending in every category without its own plan.' : 'Leave blank for no plan. Recurring bills are forecast separately, so leave them out.',
       }),
       !isRest && field('Warning limit (optional)', moneyInput('limit', plan.limit), { hint: 'Warns you when everything spent in this category, bills included, gets close. It does not change the forecast.' }),
-      radios('scope', 'Use this for', [['month', `${formatMonth(month)} only`], ['base', 'Every month without its own plan']], plan.overridden ? 'month' : 'base'),
+      radios('scope', 'Use this for', [['month', `${formatMonth(month)} only`], ['from', 'Every month, starting from the month below']], plan.overridden ? 'month' : 'from', explain),
+      fromField,
     ],
     onSubmit(form) {
       const input = {
@@ -480,11 +513,19 @@ export function planForm(categoryId, month) {
         limit: isRest ? null : readMoney(form.elements.limit, 'Enter a valid limit, or leave it blank.', { optional: true }),
       };
       const onlyMonth = form.elements.scope.value === 'month';
+      const start = form.elements.from.value || null;
       commit((d) => {
-        if (!onlyMonth) act.clearMonthPlan(d, month, categoryId);
-        act.setPlan(d, onlyMonth ? month : null, categoryId, input);
-      }, `Plan for ${name} saved.`);
+        if (onlyMonth) return act.setPlan(d, month, categoryId, input);
+        // The month on screen should show the new plan, so its own plan gives way if the change covers it.
+        if (!start || start <= month) act.clearMonthPlan(d, month, categoryId);
+        return act.setPlanFrom(d, start, categoryId, input);
+      }, onlyMonth || !start ? `Plan for ${name} saved.` : `Plan for ${name} saved from ${formatMonth(start)}.`);
     },
-    actions: plan.overridden ? [{ label: `Remove ${formatMonth(month)} plan`, run(close) { commit((d) => act.clearMonthPlan(d, month, categoryId), `${name} uses the usual plan again.`); close(); } }] : [],
+    actions: [
+      plan.overridden && { label: `Remove ${formatMonth(month)} plan`, run(close) { commit((d) => act.clearMonthPlan(d, month, categoryId), `${name} uses the usual plan again.`); close(); } },
+      !plan.overridden && plan.from === month && { label: `Undo the change from ${formatMonth(month)}`, run(close) { commit((d) => act.clearPlanStart(d, month, categoryId), `${name} follows the earlier plan again.`); close(); } },
+    ].filter(Boolean),
   });
+  explain();
+  return form;
 }

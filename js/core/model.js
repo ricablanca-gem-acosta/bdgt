@@ -7,7 +7,8 @@ import { EACH_PAYDAY, estimateDeductions } from './payroll.js';
 
 export const APP = 'BDGT';
 // 2 added a funding choice to bills and expenses. 3 made typed deductions monthly amounts.
-export const DATA_VERSION = 3;
+// 4 let plans change from a chosen month and goals start in a chosen month.
+export const DATA_VERSION = 4;
 export const FAR_PAST = '1900-01-01';
 export const UNPLANNED = '*'; // plan key for spending in categories that have no plan of their own
 
@@ -42,7 +43,7 @@ export function emptyState() {
     incomeSources: [],
     bills: [],
     occurrences: {},
-    plans: { base: {}, months: {} },
+    plans: { base: {}, months: {}, starts: {} },
     goals: [],
     scenarios: [],
   };
@@ -80,7 +81,7 @@ export function indexOf(state) {
 
 /** Bring older data up to the current version. The caller still has to validate the result. */
 export function upgradeState(state) {
-  if (state?.version !== 1 && state?.version !== 2) return state;
+  if (![1, 2, 3].includes(state?.version)) return state;
   const next = clone(state);
   next.version = DATA_VERSION;
   const list = (items) => (Array.isArray(items) ? items.filter((item) => item !== null && typeof item === 'object') : []);
@@ -90,7 +91,12 @@ export function upgradeState(state) {
     for (const bill of list(next.bills)) for (const segment of list(bill.segments)) segment.funding = null;
     for (const record of list(Object.values(next.occurrences ?? {}))) record.payday = null;
   }
-  for (const source of list(next.incomeSources)) for (const segment of list(source.segments)) upgradeDeductions(segment, list);
+  if (state.version < 3) {
+    for (const source of list(next.incomeSources)) for (const segment of list(source.segments)) upgradeDeductions(segment, list);
+  }
+  // Plans had no changes over time, and goal contributions applied to every month.
+  if (next.plans !== null && typeof next.plans === 'object') next.plans.starts = {};
+  for (const goal of list(next.goals)) goal.start = null;
   return next;
 }
 /**
