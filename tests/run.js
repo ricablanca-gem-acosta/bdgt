@@ -5,6 +5,7 @@ import './funding.test.js';
 import './flow.test.js';
 import './portability.test.js';
 import './advice.test.js';
+import './deposits.test.js';
 
 const out = (line) => (typeof print === 'function' && typeof document === 'undefined' ? print(line) : console.log(line));
 export const result = runAll((ok, suite, name, error) => {

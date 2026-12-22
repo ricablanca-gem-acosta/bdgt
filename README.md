@@ -80,6 +80,16 @@ An expense or bill is normally paid from the shared budget. Set **Fund from** to
 
 **Paid from** is separate: it only says which account the money left.
 
+## Deposit plan
+
+**Income** shows a deposit plan for the selected month: how much of each income goes where.
+
+- Each income pays its own direct expenses first. The shared budget's bills, everyday spending and goal contributions are then split so that every income gives the same share of what it has left. No income is asked for more than it brings in, and incomes are listed alphabetically.
+- Amounts are grouped by account. **Keep** means the money can stay in the account the pay arrives in, because that account pays for it. **Move** means it goes to another account, such as a bill's paid-from account or a goal's savings account. Bills and goals without an account, and everyday spending, are set aside by purpose. Money stays where it arrives whenever it can, so there are as few transfers as possible.
+- The part of a bill that its payday cannot cover goes to the account that bill is paid from.
+- If the month's pay is not enough, bills are covered first, then everyday spending, then goals, and what is not covered is listed. Money taken out of a goal that month is used before any income.
+- Amounts use the same figures as the forecast on Home, so what is left over matches **Remaining**. BDGT never moves money itself.
+
 ## Money Flow
 
 **Money Flow** draws the selected month as bands, all on one scale: twice the money is twice the width. Open it from the menu or with **View money flow** on Home.
@@ -126,7 +136,7 @@ Not covered: year-end tax adjustment, the 13th-month exemption, supplementary pa
 
 | Path | Contents |
 | --- | --- |
-| `js/core/` | Money, dates, schedules, payroll, direct expenses, budget, money flow and its geometry, simulator, text for AI assistants, backups and storage. No page code. |
+| `js/core/` | Money, dates, schedules, payroll, direct expenses, budget, deposit plan, money flow and its geometry, simulator, text for AI assistants, backups and storage. No page code. |
 | `js/ui/` | Form, chart, diagram and layout helpers |
 | `js/views/` | One file per view |
 | `tests/` | Tests for `js/core/` |
