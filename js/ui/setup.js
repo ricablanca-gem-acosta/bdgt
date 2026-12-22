@@ -356,26 +356,36 @@ export function incomeForm(source = null) {
  * Gross → each deduction → take-home, with anything BDGT could not work out spelled out.
  * Pay that arrives more than once a month shows the full month beside the single payday.
  */
-export function breakdown(segment, { date, original = date, gross = segment.amount, title }) {
+/**
+ * Gross pay down to take-home pay, for one payday and for a full month. With `split`, it goes on
+ * to what is paid directly and what is left for the shared budget: { payday, month }, each
+ * { direct, gap, short } as paydaySplit gives them.
+ */
+export function breakdown(segment, { date, original = date, gross = segment.amount, title, split = null }) {
   const e = estimateDeductions({ segment, gross, date, original });
   const month = estimateMonth({ segment, gross, date, original });
   const many = month.count > 1;
-  if (e.gross === null) return [h('p', { class: 'total-line' }, 'Take-home pay: ', money(e.net), many ? [' each payday, ', money(month.net), ` in a full month of ${month.count} paydays`] : '', '. No deductions are applied.')];
+  const netOnly = e.gross === null;
+  if (netOnly && !split) return [h('p', { class: 'total-line' }, 'Take-home pay: ', money(e.net), many ? [' each payday, ', money(month.net), ` in a full month of ${month.count} paydays`] : '', '. No deductions are applied.')];
   const here = (id) => e.lines.find((l) => l.id === id)?.amount ?? 0;
-  const row = (label, own, total, kind = '') => h('tr', { class: kind }, h('th', { scope: 'row' }, label), h('td', {}, money(own)), h('td', {}, money(total)));
+  const rows = [
+    !netOnly && ['Gross pay', e.gross, month.gross],
+    ...(netOnly ? [] : month.lines.map((l) => [[l.name, h('span', { class: 'row-sub' }, l.detail)], 0 - here(l.id), 0 - l.amount])),
+    ['Take-home pay', e.net, month.net, netOnly ? '' : 'sum'],
+    split && ['Paid directly', 0 - split.payday.direct, 0 - split.month.direct],
+    split && ['To the shared budget', e.net - split.payday.direct, month.net - split.month.direct, 'sum'],
+  ].filter(Boolean);
+  const short = split?.month.short ?? [];
   return [
     title && h('h3', {}, title),
     many
       ? h('table', { class: 'flow' },
         h('thead', {}, h('tr', {}, h('td'), h('th', { scope: 'col' }, 'This payday'), h('th', { scope: 'col' }, 'Full month', h('span', { class: 'row-sub' }, `${month.count} paydays`)))),
-        h('tbody', {},
-          row('Gross pay', e.gross, month.gross),
-          month.lines.map((l) => row([l.name, h('span', { class: 'row-sub' }, l.detail)], 0 - here(l.id), 0 - l.amount)),
-          row('Take-home pay', e.net, month.net, 'sum')))
-      : h('dl', { class: 'ledger' },
-        h('div', {}, h('dt', {}, 'Gross pay'), h('dd', {}, money(e.gross))),
-        e.lines.map((l) => h('div', {}, h('dt', {}, l.name, h('span', { class: 'row-sub' }, l.detail)), h('dd', {}, money(0 - l.amount)))),
-        h('div', { class: 'sum' }, h('dt', {}, 'Take-home pay'), h('dd', {}, money(e.net)))),
+        h('tbody', {}, rows.map(([label, own, total, kind = '']) => h('tr', { class: kind }, h('th', { scope: 'row' }, label), h('td', {}, money(own)), h('td', {}, money(total))))))
+      : h('dl', { class: 'ledger' }, rows.map(([label, own, , kind = '']) => h('div', { class: kind }, h('dt', {}, label), h('dd', {}, money(own))))),
+    netOnly && h('p', { class: 'hint' }, 'Entered as take-home pay, so no deductions are applied.'),
+    short.length > 0 && h('p', { class: 'row-sub gap' }, icon('alert', 'icon small'),
+      h('span', {}, `Not covered by this pay: ${short.map((b) => `${b.name} ${formatMoney(b.gap)}`).join(', ')}. The forecast still counts ${short.length === 1 ? 'it' : 'them'} in full.`)),
     e.gaps.length > 0 && h('div', { class: 'note warn' }, icon('alert'), h('div', {}, e.gaps.map((g) => h('p', {}, g)), h('p', {}, 'Type your own amount for these, or enter take-home pay instead.'))),
   ].filter(Boolean);
 }

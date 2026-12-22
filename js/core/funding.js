@@ -183,6 +183,31 @@ export function withheldBy(source) {
 }
 export const isWithheldBy = (source, name) => withheldBy(source).some((n) => key(n) === key(name));
 
+/**
+ * What one payday pays directly, as the forecast on Home counts it. The rest of its take-home pay
+ * goes to the shared budget. `short` lists the bills it cannot cover in full.
+ */
+export function paydaySplit(state, payday, today) {
+  if (payday.status === 'skipped') return { direct: 0, gap: 0, short: [] };
+  if (payday.tx) return { direct: sum(paidFrom(state, payday.tx), (tx) => tx.amount), gap: 0, short: [] };
+  const current = monthOf(today);
+  let items;
+  if (monthOf(payday.date) < current) {
+    // The forecast stops counting a payday this late, so show what confirming it would suggest.
+    const e = estimateIncome(payday);
+    items = suggestDirect(directItems(state, payday), e.net, e.lines).filter((item) => item.choice !== 'withheld')
+      .map((item) => ({ o: item.o, covered: item.choice === 'pay' ? item.amount : 0, gap: item.gap }));
+  } else {
+    const month = monthOf(payday.date);
+    items = remember(state, `cover ${month} ${today}`, () => allocate(state, openBills(state, month, today))).filter((b) => b.payday?.id === payday.id);
+  }
+  return {
+    direct: sum(items, (b) => b.covered),
+    gap: sum(items, (b) => b.gap),
+    short: items.filter((b) => b.gap > 0).map((b) => ({ name: b.o.owner.name, gap: b.gap })),
+  };
+}
+
 /** A starting choice for each item: pay what fits, and leave the rest open with its gap. */
 export function suggestDirect(items, net, deductions = []) {
   let left = Math.max(0, net);

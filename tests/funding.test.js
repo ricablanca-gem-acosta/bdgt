@@ -1,6 +1,6 @@
 import { describe, equal, ok, test, throws } from './harness.js';
 import * as act from '../js/core/actions.js';
-import { EVERY, SHARED, billsFundedBy, coverageOf, directItems, fundingOf, fundingRules, openBills, paidFrom, roomIn, suggestDirect } from '../js/core/funding.js';
+import { EVERY, SHARED, billsFundedBy, coverageOf, directItems, fundingOf, fundingRules, openBills, paidFrom, paydaySplit, roomIn, suggestDirect } from '../js/core/funding.js';
 import { accountBalance, billAlerts, billStatus, findOccurrence, missedPaydays, nextOccurrences, occurrenceId } from '../js/core/model.js';
 import { everydayRows, expenses, monthSummary } from '../js/core/budget.js';
 import { moneyFlow } from '../js/core/flow.js';
@@ -469,6 +469,28 @@ describe('Direct expenses elsewhere', () => {
       harm(doc.data);
       ok(readBackup(JSON.stringify(doc)).errors?.length > 0, name);
     }
+  });
+});
+
+describe('What each payday shares', () => {
+  test('matches the forecast on Home, payday by payday', () => {
+    const s = household();
+    const job = income(s, { segment: { amount: P(20000), schedule: twice('2026-06-01') } });
+    insurance(s, job);
+    bill(s, { name: 'Dues', categoryId: 'cat_other', amount: P(500), schedule: { freq: 'payday', start: '2026-06-01', end: null }, funding: { sourceId: job.id, rule: EVERY } });
+    bill(s, { name: 'Loan', categoryId: 'cat_other', amount: P(19800), schedule: monthly('2026-06-25'), funding: { sourceId: job.id, rule: 'last' } });
+    const split = (date, today = TODAY) => paydaySplit(s, occ(s, job, date), today);
+    equal(split('2026-06-05'), { direct: P(3500), gap: 0, short: [] });
+    equal(split('2026-06-20'), { direct: P(20000), gap: P(300), short: [{ name: 'Loan', gap: P(300) }] }, 'what fits is paid, the rest is short');
+    equal([summary(s).forecast.direct, summary(s).forecast.gap], [P(23500), P(300)], 'the same as Home');
+
+    // Too late for the forecast, so it shows what confirming would suggest: the loan waits whole.
+    equal(split('2026-06-20', '2026-07-10'), { direct: P(500), gap: P(300), short: [{ name: 'Loan', gap: P(300) }] });
+
+    receive(s, job, '2026-06-05');
+    equal(split('2026-06-05'), { direct: P(3500), gap: 0, short: [] }, 'a received payday shows what it paid');
+    act.skipOccurrence(s, occurrenceId(job.id, '2026-06-20'));
+    equal(split('2026-06-20'), { direct: 0, gap: 0, short: [] });
   });
 });
 

@@ -76,6 +76,8 @@ An expense or bill is normally paid from the shared budget. Set **Fund from** to
 - An expense and the payment it comes from must be in the same month. Deleting a payment asks whether to delete the expenses it paid or move them to the shared budget.
 - Removing a source that pays for bills archives it. Its bills stay linked and are flagged.
 
+- **Under Income,** each income's estimate goes on past take-home pay to what it pays directly and what it adds to the shared budget, for the next payday and its month. It uses the same figures as the forecast on Home. A payday from an earlier month that was never confirmed shows what confirming it would suggest instead, because the forecast no longer counts it.
+
 **Paid from** is separate: it only says which account the money left.
 
 ## Money Flow

@@ -1,13 +1,13 @@
-import { formatDate, formatMonth, monthOf } from '../core/dates.js';
+import { formatDate, formatMonth, monthEnd, monthOf, monthStart } from '../core/dates.js';
 import { formatMoney, sum } from '../core/money.js';
-import { INCOME_TYPES, accountName, estimateIncome, inMonth, incomeInMonth, labelOf, missedPaydays, nextOccurrences } from '../core/model.js';
+import { INCOME_TYPES, accountName, estimateIncome, inMonth, incomeInMonth, labelOf, missedPaydays, nextOccurrences, occurrencesOf } from '../core/model.js';
 import { awaitingConfirmation, monthSummary } from '../core/budget.js';
 import { countFrom, isPaused } from '../core/actions.js';
 import { describeSchedule, nextScheduled } from '../core/schedule.js';
 import { ITEMS, RULES, VERIFIED_ON } from '../core/payroll.js';
 import { commit } from '../ui/context.js';
 import { h, icon } from '../ui/dom.js';
-import { EVERY, billsFundedBy, directItems, paidFrom, ruleName, suggestDirect } from '../core/funding.js';
+import { EVERY, billsFundedBy, paidFrom, paydaySplit, ruleName } from '../core/funding.js';
 import { addExpense, changeOne, confirmReceipt, editReceipt, setSkipped } from '../ui/forms.js';
 import { billForm, breakdown, incomeForm } from '../ui/setup.js';
 import { linkExisting } from '../ui/funding.js';
@@ -66,8 +66,7 @@ function missedNote(source, month) {
 
 function expectedRow(state, o, today) {
   const e = estimateIncome(o);
-  const linked = o.status === 'pending' ? suggestDirect(directItems(state, o), e.net, e.lines) : [];
-  const direct = sum(linked.filter((item) => item.choice === 'pay'), (item) => item.amount);
+  const { direct, short } = paydaySplit(state, o, today);
   const late = o.date <= today && o.status === 'pending';
   return h('li', { class: 'bill-row' },
     h('div', { class: 'bill-main' },
@@ -76,7 +75,7 @@ function expectedRow(state, o, today) {
         o.status === 'skipped' ? statusChip('skipped') : late ? statusChip('today', 'Confirm receipt') : statusChip('upcoming', 'Expected'),
         h('span', {}, formatDate(o.date))),
       direct > 0 && h('p', { class: 'row-sub' }, `${formatMoney(direct)} paid directly, ${formatMoney(e.net - direct)} to the shared budget`),
-      linked.filter((item) => item.gap > 0).map((item) => h('p', { class: 'row-sub gap' }, icon('alert', 'icon small'), h('span', {}, `${formatMoney(item.gap)} short for ${item.o.owner.name}`)))),
+      short.map((b) => h('p', { class: 'row-sub gap' }, icon('alert', 'icon small'), h('span', {}, `${formatMoney(b.gap)} short for ${b.name}`)))),
     h('div', { class: 'bill-side' },
       h('p', { class: 'bill-amount' }, money(e.net), h('span', { class: 'about' }, ' take-home')),
       h('div', { class: 'bill-actions' }, o.status === 'skipped'
@@ -104,10 +103,30 @@ function sourceCard({ state, today }, source) {
   return h('li', { class: 'card' },
     h('div', { class: 'card-head' }, h('h3', {}, source.label), h('span', { class: 'tags' }, isPaused(source) && tag('Paused'), tag(type))),
     h('p', { class: 'row-sub' }, describeSchedule(segment.schedule)),
-    breakdown(segment, { date: shown.date, original: shown.original, gross: next?.amount, title: next && `Estimate for ${formatDate(next.date)}` }),
+    breakdown(segment, { date: shown.date, original: shown.original, gross: next?.amount, title: next && `Estimate for ${formatDate(next.date)}`, split: next && splitFor(state, source, next, today) }),
     source.notes && h('p', { class: 'row-sub' }, source.notes),
     directList(state, source, today),
     h('div', { class: 'button-row' }, button('Edit', () => incomeForm(source), { class: 'button small', fk: `edit-${source.id}`, 'aria-label': `Edit ${source.label}` })));
+}
+
+/**
+ * What the shown payday, and every payday of its month, pays directly. Left out for income that
+ * pays nothing directly, where all of it is shared anyway.
+ */
+/** A bill short on both paydays of a month is named once, with both gaps added up. */
+function byName(short) {
+  const names = new Map();
+  for (const b of short) names.set(b.name, (names.get(b.name) ?? 0) + b.gap);
+  return [...names].map(([name, gap]) => ({ name, gap }));
+}
+function splitFor(state, source, next, today) {
+  const month = monthOf(next.original);
+  const paydays = occurrencesOf(state, source, monthStart(month), monthEnd(month)).map((o) => paydaySplit(state, o, today));
+  const split = {
+    payday: paydaySplit(state, next, today),
+    month: { direct: sum(paydays, (p) => p.direct), gap: sum(paydays, (p) => p.gap), short: byName(paydays.flatMap((p) => p.short)) },
+  };
+  return billsFundedBy(state, source.id).length > 0 || split.month.direct > 0 ? split : null;
 }
 
 /** The expenses this income pays before anything is shared. */
